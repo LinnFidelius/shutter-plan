@@ -28,6 +28,36 @@ const spSort = (ids, order = []) => {
   const rank = (id) => (order.indexOf(id) + 1) || order.length + 1;
   return [...ids].sort((a, b) => rank(a) - rank(b));
 };
+/* Sliders react to a sideways swipe only, so scrolling or tapping never moves a shutter.
+   The value changes relative to where it was; 'input' and 'change' fire as for a native slider. */
+const spSwipe = (input) => {
+  if (input.disabled) return;
+  const box = document.createElement('span');
+  box.className = 'swipe';
+  input.replaceWith(box);
+  box.append(input);
+  input.style.pointerEvents = 'none';
+  let start = null;
+  box.addEventListener('pointerdown', (e) => { start = { x: e.clientX, y: e.clientY, v: Number(input.value), on: false }; });
+  box.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (!start.on) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { start = null; return; }
+      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      start.on = true;
+      start.x = e.clientX;
+      box.setPointerCapture?.(e.pointerId);
+    }
+    input.value = Math.round(Math.max(0, Math.min(100, start.v + ((e.clientX - start.x) / box.clientWidth) * 100)));
+    input.dispatchEvent(new Event('input'));
+  });
+  box.addEventListener('pointerup', () => { if (start?.on) input.dispatchEvent(new Event('change')); start = null; });
+  box.addEventListener('pointercancel', () => {
+    if (start?.on) { input.value = start.v; input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('cancel')); }
+    start = null;
+  });
+};
 const spMorning = (c) => c.morning || (c.open ? 'auto' : 'manual');
 const spShort = (name) => name.replace(/^(Rollo|Rollladen)\s+/i, '');
 
@@ -43,7 +73,7 @@ const spWindowFix = (old, i, value) => {
 };
 
 /* Isometric windows and doors; the shutter follows the position (100 = open). */
-const SP_TYPES = { single: ['Einflügelig', 48, 82, 1], double: ['Zweiflügelig', 70, 86, 2], small: ['Klein', 52, 52, 1], door: ['Tür', 46, 108, 1], patio: ['Terrassentür', 72, 100, 2] };
+const SP_TYPES = { single: ['Einflügelig', 48, 82, 1], double: ['Zweiflügelig', 70, 86, 2], small: ['Klein', 52, 52, 1], door: ['Balkontür', 46, 108, 1], patio: ['Terrassentür', 72, 100, 2] };
 const spType = (cfg, id, name) => cfg?.types?.[id] || (/tür|door/i.test(name) ? 'door' : 'double');
 function spWindow(pos, type = 'double') {
   const [, w, h, wings] = SP_TYPES[type] || SP_TYPES.double;
@@ -61,10 +91,10 @@ function spWindow(pos, type = 'double') {
   for (let i = 0; i < wings; i++) {
     const l = 7 + i * wing + (i ? 1.5 : 0), r = 7 + (i + 1) * wing - (i < wings - 1 ? 1.5 : 0);
     if (type === 'door') {
-      // Door leaf with glass on top, a solid panel below and a lever handle.
-      s += face(l, top, r, bottom, '#D5D8E0') + face(l + 5, top + 6, r - 5, h * 0.55, 'url(#spg)') +
-        face(l + 5, h * 0.64, r - 5, bottom - 7, '#C3C8D4') + face(l + 7, h * 0.66, r - 7, bottom - 9, '#E3E6ED') +
-        face(r - 10, h * 0.57, r - 2, h * 0.57 + 2.6, '#5F6779') + face(r - 4.5, h * 0.55, r - 1.5, h * 0.62, '#5F6779');
+      // Glass door leaf: slim frame, full glazing and a lever handle.
+      s += face(l, top, r, bottom, '#D5D8E0') + face(l + 4, top + 4, r - 4, bottom - 9, 'url(#spg)') +
+        poly([P(l + 7, bottom - 9), P(l + 16, top + 4), P(l + 22, top + 4), P(l + 13, bottom - 9)], '#fff', 'opacity=".28"') +
+        face(r - 9, h * 0.54, r - 1.5, h * 0.54 + 2.4, '#5F6779') + face(r - 4, h * 0.52, r - 1.5, h * 0.6, '#5F6779');
     } else {
       s += face(l, top, r, bottom, 'url(#spg)') + poly([P(l + wing * 0.15, bottom), P(l + wing * 0.55, top), P(l + wing * 0.8, top), P(l + wing * 0.4, bottom)], '#fff', 'opacity=".25"');
       const hx = i ? l + 2 : r - 4;
@@ -100,9 +130,13 @@ class ShutterPlanCard extends HTMLElement {
 
   setConfig(config) {
     this._config = { ...SP_DEFAULTS, ...config };
-    this._open ??= false;
+    if (this._open === undefined) {
+      try { this._open = localStorage.getItem(this._openKey()) === '1'; } catch (e) { this._open = false; }
+    }
     if (this._data) this._render();
   }
+  /* Open or closed is remembered on this device only. */
+  _openKey() { return `shutter-plan-open:${this._config.title}`; }
   getCardSize() { return this._open ? 10 : 3; }
 
   connectedCallback() {
@@ -241,7 +275,13 @@ class ShutterPlanCard extends HTMLElement {
   _bind() {
     const all = (sel, ev, fn) => this.shadowRoot.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, (e) => fn(el, e)));
     const fail = (e) => { this._error = e.message || e.code; this._render(); };
-    all('[data-fold]', 'click', () => { this._open = !this._open; this._render(); });
+    this.shadowRoot.querySelectorAll('input.sl').forEach(spSwipe);
+    all('input.sl', 'cancel', () => { this._dragging = false; });
+    all('[data-fold]', 'click', () => {
+      this._open = !this._open;
+      try { localStorage.setItem(this._openKey(), this._open ? '1' : '0'); } catch (e) { /* storage blocked */ }
+      this._render();
+    });
     all('[data-auto]', 'click', async () => {
       try {
         const data = await this._hass.callWS({ type: 'shutter_plan/save', enabled: !this._data.enabled });
@@ -304,12 +344,13 @@ button:disabled{opacity:.4;cursor:default}
 h2{font-size:12px;margin:0;font-weight:700;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:96px;flex:none;background:none;color:var(--mut)}.fb .seg button{height:30px}.fb .sl{flex:1;min-width:40px;height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 var(--p),#8888884d var(--p))}
 .grid{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin-top:8px}.fb+.grid{margin-top:0}
 .tile{position:relative;box-sizing:border-box;width:calc((100% - (var(--cols) - 1) * 7px) / var(--cols));min-width:0;border-radius:18px;padding:6px 5px 5px;text-align:center;background:var(--tile);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px #0000001f}
-.tile.hl{background:linear-gradient(165deg,#5B9BD55c,#5B9BD51a);box-shadow:inset 0 0 0 2px #5B9BD5,0 4px 16px #5B9BD540}
+.tile.hl{background:linear-gradient(165deg,#BCDFCE30,#BCDFCE0d);box-shadow:inset 0 0 0 1.5px #BCDFCEaa}
 .pic{width:100%;height:66px}.pic .win{width:50px;height:65px}
 mark{position:absolute;right:5px;top:5px;display:flex;gap:2px;align-items:center;border-radius:8px;padding:1px 5px;font-size:9px;font-weight:700;color:#222;box-shadow:0 2px 6px #0003;pointer-events:none}
 mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;padding:2px 3px}
 .nm{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pc{font-size:10px;color:var(--mut);white-space:nowrap}
 .seg{display:flex;margin-top:5px;background:var(--seg);border-radius:12px;color:var(--ic)}.seg button{flex:1;height:34px;min-width:0}
+.swipe{display:block;touch-action:pan-y;cursor:pointer}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
 .sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 var(--p),var(--seg) var(--p))}
 .sl::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:16px;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
 .sl::-moz-range-thumb{width:8px;height:16px;border:0;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
@@ -363,13 +404,36 @@ class ShutterPlanCardEditor extends HTMLElement {
     return `<div class="chips">${options.map(([v, t]) => `<button ${attr} data-v="${v}" class="${String(current) === String(v) ? 'sel' : ''}" aria-pressed="${String(current) === String(v)}">${t}</button>`).join('')}</div>`;
   }
   _switch(attr, on, label) { return `<label class="sw"><span>${label}</span><input type="checkbox" ${attr} ${on ? 'checked' : ''}><b></b></label>`; }
-  /* Own time picker: hour grid and 5 minute steps, no system dialog. */
+  /* Own time picker: two scroll wheels, saved with "Fertig". */
   _clock(key, value, label) {
-    const open = this._pick === key, [h, m] = value.split(':');
-    const grid = (part, list, current) => `<div class="grid ${part}">${list.map((v) => `<button data-clock="${key}" data-part="${part}" data-v="${v}" data-now="${value}" class="${v === current ? 'sel' : ''}">${v}</button>`).join('')}</div>`;
+    const open = this._pick === key;
+    const shown = open ? this._wheel : value;
     const two = (n) => String(n).padStart(2, '0');
-    return `<div class="clock"><button class="face" data-pick="${key}" aria-expanded="${open}"><span>${label}</span><strong>${value}</strong></button>
-      ${open ? `<em>Stunde</em>${grid('h', [...Array(24)].map((_, i) => two(i)), h)}<em>Minute</em>${grid('m', [...Array(12)].map((_, i) => two(i * 5)), m)}` : ''}</div>`;
+    const wheel = (part, count) => `<div class="wheel" data-wheel="${part}" tabindex="0" aria-label="${part ? 'Minute' : 'Stunde'}">${[...Array(count)].map((_, i) => `<button data-n="${i}">${two(i)}</button>`).join('')}</div>`;
+    const evening = key.startsWith('e|');
+    return `<div class="clock"><button class="face" data-pick="${key}" data-value="${value}" aria-expanded="${open}"><span>${label}</span><strong>${shown}</strong></button>
+      ${open ? `<div class="wheels">${wheel(0, 24)}<b>:</b>${wheel(1, 60)}</div><button class="done" data-done="${key}">Fertig</button>` : ''}
+      ${evening ? `<small class="hint" ${shown < '12:00' ? '' : 'hidden'}>Nach Mitternacht: zählt zum Vorabend.</small>` : ''}</div>`;
+  }
+  _wheels() {
+    this.shadowRoot.querySelectorAll('[data-wheel]').forEach((el) => {
+      const part = Number(el.dataset.wheel);
+      el.scrollTop = Number(this._wheel.split(':')[part]) * 36;
+      const mark = (n) => [...el.children].forEach((c, i) => c.classList.toggle('sel', i === n));
+      mark(Number(this._wheel.split(':')[part]));
+      el.addEventListener('scroll', () => {
+        const n = Math.max(0, Math.min(el.children.length - 1, Math.round(el.scrollTop / 36)));
+        const time = this._wheel.split(':');
+        time[part] = String(n).padStart(2, '0');
+        this._wheel = time.join(':');
+        mark(n);
+        const clock = el.closest('.clock');
+        clock.querySelector('.face strong').textContent = this._wheel;
+        const hint = clock.querySelector('.hint');
+        if (hint) hint.hidden = this._wheel >= '12:00';
+      });
+      [...el.children].forEach((c) => c.addEventListener('click', (e) => { e.stopPropagation(); el.scrollTo({ top: Number(c.dataset.n) * 36, behavior: 'smooth' }); }));
+    });
   }
   _setClock(key, value) {
     const [kind, a, b] = key.split('|');
@@ -509,6 +573,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     const covers = () => structuredClone(d.covers);
     const cover = (id, change) => { const c = covers(); Object.assign(c[id], change); this._save({ covers: c }); };
     const add = (id) => { const c = covers(); c[id] = { open: true, evening: 'close', position: 20 }; this._sel = id; this._save({ covers: c }); };
+    this.shadowRoot.querySelectorAll('.range input').forEach(spSwipe);
     q('[data-sel]', 'click', (el) => { this._sel = this._sel === el.dataset.sel ? null : el.dataset.sel; this._render(); });
     q('[data-grip]', 'pointerdown', (el, e) => this._drag(el, e));
     q('[data-step]', 'click', (el) => {
@@ -527,13 +592,13 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-addsel]', 'change', (el) => el.value && add(el.value));
     q('[data-remove]', 'click', (el) => { const c = covers(); delete c[el.dataset.remove]; this._save({ covers: c }); });
     q('[data-mode]', 'click', (el) => cover(el.dataset.mode, { evening: el.dataset.v }));
-    q('[data-pick]', 'click', (el) => { this._pick = this._pick === el.dataset.pick ? null : el.dataset.pick; this._render(); });
-    q('[data-clock]', 'click', (el) => {
-      const [h, m] = el.dataset.now.split(':');
-      const value = el.dataset.part === 'h' ? `${el.dataset.v}:${m}` : `${h}:${el.dataset.v}`;
-      if (el.dataset.part === 'm') this._pick = null;
-      this._setClock(el.dataset.clock, value);
+    q('[data-pick]', 'click', (el) => {
+      this._pick = this._pick === el.dataset.pick ? null : el.dataset.pick;
+      this._wheel = el.dataset.value;
+      this._render();
     });
+    q('[data-done]', 'click', (el) => { this._pick = null; this._setClock(el.dataset.done, this._wheel); this._render(); });
+    this._wheels();
     q('[data-morning]', 'click', (el) => cover(el.dataset.morning, { morning: el.dataset.v, open: el.dataset.v !== 'manual' }));
     q('[data-mpos]', 'input', (el) => { el.nextElementSibling.textContent = `${el.value} %`; });
     q('[data-mpos]', 'change', (el) => cover(el.dataset.mpos, { morning_position: Number(el.value) }));
@@ -566,7 +631,7 @@ button.sel{background:#5B9BD5;color:#000;font-weight:600}
 .tabs button{background:none;padding:8px 2px;font-size:13px}.tabs button.sel{background:#5B9BD5}
 h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-text-color);margin:8px 2px}
 .list{display:flex;flex-direction:column;gap:6px}
-.card{background:var(--soft);border-radius:16px;overflow:hidden}.card.hl{box-shadow:inset 0 0 0 2px #5B9BD5}.card.drag{background:#5B9BD555;box-shadow:0 6px 16px #0006}
+.card{background:var(--soft);border-radius:16px;overflow:hidden}.card.hl{box-shadow:inset 0 0 0 1.5px #BCDFCE}.card.drag{background:#5B9BD555;box-shadow:0 6px 16px #0006}
 .card.pad{padding:10px 12px;margin-bottom:8px}
 .line{display:flex;align-items:stretch}.grip{background:none;font-size:22px;padding:0 12px;touch-action:none;cursor:grab;color:var(--secondary-text-color)}
 .main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;text-align:left;padding:6px 10px 6px 0}
@@ -579,7 +644,12 @@ h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-tex
 .sw input:checked+b{background:#5B9BD5}.sw input:checked+b::after{left:19px}.sw input:focus-visible+b{outline:2px solid #5B9BD5;outline-offset:2px}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:12px}.acts button{font-size:12px}.del{color:var(--error-color,#c33)}
 .clock{margin-top:6px}.face{width:100%;display:flex;justify-content:space-between;align-items:center}.face strong{font-size:20px;font-variant-numeric:tabular-nums;color:#5B9BD5}
-.clock .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}.clock .grid button{padding:8px 0;font-variant-numeric:tabular-nums}
+.wheels{position:relative;display:flex;justify-content:center;align-items:center;gap:6px;margin-top:6px}.wheels>b{font-size:20px}
+.wheels::before{content:"";position:absolute;left:12%;right:12%;top:72px;height:36px;border-radius:12px;background:#5B9BD5;opacity:.28;pointer-events:none}
+.wheel{position:relative;width:80px;height:180px;overflow-y:auto;overscroll-behavior:contain;scroll-snap-type:y mandatory;padding:0;scrollbar-width:none;-webkit-mask-image:linear-gradient(transparent,#000 32%,#000 68%,transparent);mask-image:linear-gradient(transparent,#000 32%,#000 68%,transparent)}.wheel::-webkit-scrollbar{display:none}
+.wheel::before,.wheel::after{content:"";display:block;height:72px}.wheel button{display:block;width:100%;height:36px;padding:0;background:none;scroll-snap-align:center;font-size:17px;font-variant-numeric:tabular-nums;opacity:.55}.wheel button.sel{background:none;color:inherit;opacity:1;font-size:21px;font-weight:700}
+.done{width:100%;background:#5B9BD5;color:#000;font-weight:600;margin-top:4px}.hint{display:block;margin:4px 4px 0}.hint[hidden]{display:none}
+.range .swipe{flex:1;display:flex;touch-action:pan-y;cursor:pointer;padding:6px 0}.range .swipe input{flex:1}
 .types{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}.types button{padding:6px 0;display:flex;flex-direction:column;align-items:center;font-size:9px;min-width:0}.types .win{width:34px;height:47px}.types button.sel{background:#5B9BD5}
 input[type=text],select{box-sizing:border-box;width:100%;font:inherit;color:var(--primary-text-color);background:var(--soft);border:1px solid var(--divider-color);border-radius:10px;padding:8px}
 option{background:var(--card-background-color,#222);color:var(--primary-text-color,#eee)}
