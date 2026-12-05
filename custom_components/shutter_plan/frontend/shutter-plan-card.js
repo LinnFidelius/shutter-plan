@@ -2,7 +2,7 @@
 const SP_DAYS = [['mon','Mo'],['tue','Di'],['wed','Mi'],['thu','Do'],['fri','Fr'],['sat','Sa'],['sun','So']];
 const SP_GROUPS = [['week','Mo bis Fr',['mon','tue','wed','thu','fri']],['end','Sa und So',['sat','sun']]];
 const SP_MODES = [['close','zu'],['midnight','um Mitternacht'],['position','nur bis %'],['manual','nur manuell']];
-const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], highlight_always: false };
+const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], highlight_always: false };
 const SP_PART = { morning: ['06:00','08:00'], evening: ['17:00','22:00'] };
 const spEsc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -22,6 +22,12 @@ const spByFloor = (hass, ids) => {
   });
   return [...map.values()].sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
 };
+
+const spSort = (ids, order = []) => {
+  const rank = (id) => (order.indexOf(id) + 1) || order.length + 1;
+  return [...ids].sort((a, b) => rank(a) - rank(b));
+};
+const spShort = (name) => name.replace(/^(Rollo|Rollladen)\s+/i, '');
 
 /* Isometric window; the shutter follows the position (100 = open). */
 function spWindow(pos, door) {
@@ -114,7 +120,21 @@ class ShutterPlanCard extends HTMLElement {
       : c.evening === 'manual' ? `<mark class="h" title="nur manuell">${spIcon('hand', 12)}</mark>` : '';
     return `<div class="tile ${this._config.highlight.includes(id) ? 'hl' : ''}">${mark}
       <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), /tür|door/i.test(name))}</button>
-      <div class="nm" title="${spEsc(name)}">${spEsc(name.replace(/^(Rollo|Rollladen)\s+/i, ''))}</div><div class="pc">${text}</div>${this._controls(id, this._config.controls)}</div>`;
+      <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${text}</div>${this._controls(id, this._config.controls)}</div>`;
+  }
+
+  /* Covers the floor slider may move: position support, not marked "nur manuell". */
+  _slidable(ids) {
+    return ids.filter((id) => ((this._hass.states[id]?.attributes.supported_features ?? 0) & 4) && this._data.covers[id].evening !== 'manual');
+  }
+  _floorBar(f) {
+    const n = spEsc(f.name), slide = this._slidable(f.ids);
+    const avg = slide.length ? Math.round(slide.reduce((a, id) => a + this._pos(id), 0) / slide.length) : 0;
+    return `<div class="fb"><div class="fh"><h2>${n}</h2><div class="seg">
+        <button data-move="up" data-floor="${n}" aria-label="${n} hoch">${spIcon('up')}</button>
+        <button data-stop="${n}" aria-label="${n} stopp">${spIcon('stop', 16)}</button>
+        <button data-move="down" data-floor="${n}" aria-label="${n} runter">${spIcon('down')}</button></div></div>
+      ${slide.length ? `<input class="sl" type="range" min="0" max="100" value="${avg}" style="--p:${avg}%" data-fslide="${n}" aria-label="${n} Position">` : ''}</div>`;
   }
 
   _grid(ids) { return `<div class="grid">${ids.map((id) => this._tile(id)).join('')}</div>`; }
@@ -128,7 +148,7 @@ class ShutterPlanCard extends HTMLElement {
     let body = '';
     if (d) {
       const ids = Object.keys(d.covers);
-      const floors = spByFloor(this._hass, ids);
+      const floors = spByFloor(this._hass, ids).map((f) => ({ ...f, ids: spSort(f.ids, cfg.order) }));
       const open = ids.filter((id) => this._pos(id) > 0).length;
       const selected = floors.filter((f) => !cfg.floors.length || cfg.floors.includes(f.name));
       const top = cfg.buttons === 'floors'
@@ -139,9 +159,9 @@ class ShutterPlanCard extends HTMLElement {
       const pinned = !this._open && cfg.highlight_always ? cfg.highlight.filter((id) => d.covers[id]) : [];
       body = `<div class="head"><div class="orb">${spWindow(50)}</div><div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${open} von ${ids.length} offen</i></div>
           <button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin ? '' : 'disabled'}><s></s>Automatik${d.enabled ? '' : ' aus'}</button></div>` +
-        (ids.length ? top + (pinned.length ? this._grid(pinned) : '') +
+        (ids.length ? (this._open && cfg.buttons === 'floors' ? '' : top) + (pinned.length ? this._grid(spSort(pinned, cfg.order)) : '') +
           `<button class="fold" data-fold aria-expanded="${this._open}"><span></span>Einzelne Fenster ${spIcon(this._open ? 'up' : 'down', 16)}<span></span></button>` +
-          (this._open ? floors.map((f) => `<h2>${spEsc(f.name)}</h2>${this._grid(f.ids)}`).join('') : '')
+          (this._open ? floors.map((f) => this._floorBar(f) + this._grid(f.ids)).join('') : '')
           : '<p class="empty">Noch keine Fenster. Karte bearbeiten und unter "Fenster" auswählen.</p>');
       this._floors = floors;
     }
@@ -169,6 +189,13 @@ class ShutterPlanCard extends HTMLElement {
     all('[data-move]', 'click', (el) => {
       const floor = this._floors.find((f) => f.name === el.dataset.floor);
       this._hass.callWS({ type: 'shutter_plan/move', direction: el.dataset.move, ...(floor ? { entities: floor.ids } : {}) }).catch(fail);
+    });
+    all('[data-stop]', 'click', (el) => this._hass.callService('cover', 'stop_cover', { entity_id: this._floors.find((f) => f.name === el.dataset.stop).ids }));
+    all('[data-fslide]', 'input', (el) => { this._dragging = true; el.style.setProperty('--p', `${el.value}%`); });
+    all('[data-fslide]', 'change', (el) => {
+      this._dragging = false;
+      const ids = this._slidable(this._floors.find((f) => f.name === el.dataset.fslide).ids);
+      this._hass.callService('cover', 'set_cover_position', { entity_id: ids, position: Number(el.value) });
     });
     all('[data-svc]', 'click', (el) => this._hass.callService('cover', el.dataset.svc, { entity_id: el.dataset.id }));
     all('[data-slide]', 'input', (el) => { this._dragging = true; el.style.setProperty('--p', `${el.value}%`); });
@@ -199,8 +226,9 @@ button:disabled{opacity:.4;cursor:default}
 .up{background:linear-gradient(135deg,#9AC1E4,#5B9BD5);color:#000;box-shadow:0 6px 16px #5B9BD533}.dn{background:var(--seg);color:var(--ic)}
 .floor span{flex:1;font-size:13px;font-weight:600}.floor button{width:68px;height:40px;border-radius:14px}
 .fold{width:100%;margin-top:12px;color:var(--mut);font-size:12px;font-weight:600;gap:6px}.fold span{flex:1;height:1px;background:linear-gradient(90deg,transparent,#8888884d,transparent)}
-h2{font-size:13px;margin:12px 4px 7px;font-weight:700}
-.grid{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin-top:8px}h2+.grid{margin-top:0}
+.fb{margin:12px 0 8px;padding:8px 10px 10px;border-radius:18px;background:var(--seg)}.fh{display:flex;align-items:center;gap:10px}
+h2{flex:1;font-size:13px;margin:0;font-weight:700}.fb .seg{margin:0;width:150px}.fb .sl{margin-top:8px;background:linear-gradient(90deg,#5B9BD5 var(--p),#8888884d var(--p))}
+.grid{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin-top:8px}.fb+.grid{margin-top:0}
 .tile{position:relative;box-sizing:border-box;width:calc((100% - (var(--cols) - 1) * 7px) / var(--cols));min-width:0;border-radius:18px;padding:6px 5px 5px;text-align:center;background:var(--tile);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px #0000001f}
 .tile.hl{background:linear-gradient(165deg,#5B9BD55c,#5B9BD51a);box-shadow:inset 0 0 0 2px #5B9BD5,0 4px 16px #5B9BD540}
 .pic{width:100%;height:66px}.pic .win{width:50px;height:65px}
@@ -246,87 +274,151 @@ class ShutterPlanCardEditor extends HTMLElement {
 
   _allCovers() { return Object.keys(this._hass.states).filter((id) => id.startsWith('cover.') && !this._hass.states[id].attributes.entity_id).sort(); }
 
+  /* A cover that belongs to a device with a fan (e.g. a swivel motor) is not a shutter. */
+  _detected(id) {
+    if (!['shutter', 'blind'].includes(this._hass.states[id].attributes.device_class)) return false;
+    const dev = this._hass.entities?.[id]?.device_id;
+    return !dev || !Object.values(this._hass.entities).some((e) => e.device_id === dev && e.entity_id?.startsWith('fan.'));
+  }
+  _floorsUsed() {
+    return spByFloor(this._hass, Object.keys(this._data.covers)).map((f) => ({ ...f, ids: spSort(f.ids, this._config.order || []) }));
+  }
+  _chips(attr, current, options) {
+    return `<div class="chips">${options.map(([v, t]) => `<button ${attr} data-v="${v}" class="${String(current) === String(v) ? 'sel' : ''}" aria-pressed="${String(current) === String(v)}">${t}</button>`).join('')}</div>`;
+  }
+  _switch(attr, on, label) { return `<label class="sw"><span>${label}</span><input type="checkbox" ${attr} ${on ? 'checked' : ''}><b></b></label>`; }
+  _summary(c) {
+    const evening = { close: 'zu', midnight: 'um 00:00 zu', position: `bis ${c.position ?? 20} %`, manual: 'nur manuell' }[c.evening];
+    return `morgens ${c.open ? 'auf' : 'nichts'} · abends ${evening}`;
+  }
+
+  _row(id) {
+    const c = this._data.covers[id], open = this._sel === id, name = spShort(spName(this._hass, id));
+    const hl = (this._config.highlight || []).includes(id);
+    return `<div class="card ${open ? 'open' : ''} ${hl ? 'hl' : ''}" data-row="${id}"><div class="line">
+        <button class="grip" data-grip="${id}" aria-label="${spEsc(name)} verschieben">&#8801;</button>
+        <button class="main" data-sel="${id}" aria-expanded="${open}">${spWindow(c.open ? 70 : 20, /tür|door/i.test(name))}<span><strong>${spEsc(name)}</strong><small>${this._summary(c)}</small></span>${spIcon(open ? 'up' : 'down', 18)}</button></div>
+      ${open ? `<div class="body"><em>Morgens</em>${this._chips(`data-open="${id}"`, c.open, [[true, 'Öffnen'], [false, 'Nichts tun']])}
+        <em>Abends</em>${this._chips(`data-mode="${id}"`, c.evening, [['close', 'Zu'], ['midnight', 'Um 00:00'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
+        ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" data-pos="${id}"><output>${c.position ?? 20} %</output></div>` : ''}
+        ${this._switch(`data-hl="${id}"`, hl, 'Auf der Karte hervorheben')}
+        <div class="acts"><button data-step="-1" data-id="${id}">Nach vorne</button><button data-step="1" data-id="${id}">Nach hinten</button>
+        <button data-copy="${id}">Regel für ganze Etage</button><button class="del" data-remove="${id}">Entfernen</button></div></div>` : ''}</div>`;
+  }
+
   _covers() {
     const used = this._data.covers;
     const all = this._allCovers();
-    const detected = all.filter((id) => ['shutter', 'blind'].includes(this._hass.states[id].attributes.device_class));
-    const listed = [...new Set([...detected, ...Object.keys(used)])];
-    const others = all.filter((id) => !listed.includes(id));
-    const hl = this._config.highlight || [];
-    return spByFloor(this._hass, listed).map((f) => `<h3>${spEsc(f.name)}</h3>` + f.ids.map((id) => {
-      const c = used[id];
-      return `<div class="item"><label class="n"><input type="checkbox" data-use="${id}" ${c ? 'checked' : ''}> ${spEsc(spName(this._hass, id))}</label>
-        ${c ? `<div class="opts"><label><input type="checkbox" data-open="${id}" ${c.open ? 'checked' : ''}> morgens auf</label>
-          <label>abends <select data-mode="${id}">${SP_MODES.map(([v, t]) => `<option value="${v}" ${c.evening === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-          ${c.evening === 'position' ? `<label><input type="number" min="0" max="100" data-pos="${id}" value="${c.position ?? 20}"> %</label>` : ''}
-          <label><input type="checkbox" data-hl="${id}" ${hl.includes(id) ? 'checked' : ''}> hervorheben</label></div>` : ''}</div>`;
-    }).join('')).join('') +
-    (others.length ? `<h3>Nicht erkannt</h3><select data-add><option value="">+ Fenster manuell hinzufügen</option>${others.map((id) => `<option value="${id}">${spEsc(spName(this._hass, id))}</option>`).join('')}</select>` : '');
+    const free = all.filter((id) => !used[id] && this._detected(id));
+    const others = all.filter((id) => !used[id] && !this._detected(id));
+    return '<p>Antippen zum Einstellen. Reihenfolge am Griff &#8801; ziehen.</p>' +
+      this._floorsUsed().map((f) => `<h3>${spEsc(f.name)}</h3><div class="list">${f.ids.map((id) => this._row(id)).join('')}</div>`).join('') +
+      (free.length ? `<h3>Noch nicht verwendet</h3><div class="chips wrap">${free.map((id) => `<button data-add="${id}">+ ${spEsc(spShort(spName(this._hass, id)))}</button>`).join('')}</div>` : '') +
+      (others.length ? `<h3>Nicht als Rollladen erkannt</h3><select data-addsel><option value="">Manuell hinzufügen</option>${others.map((id) => `<option value="${id}">${spEsc(spName(this._hass, id))}</option>`).join('')}</select>` : '');
   }
 
   _times() {
     const d = this._data;
     const same = (days) => ['morning', 'evening'].every((p) => days.every((k) => JSON.stringify(d[p][k]) === JSON.stringify(d[p][days[0]])));
-    const row = (days, label) => `<div class="item"><b>${label}</b>${[['morning', 'morgens'], ['evening', 'abends']].map(([p, t]) => {
+    const row = (days, label) => `<div class="card pad"><strong>${label}</strong>${[['morning', 'Morgens'], ['evening', 'Abends']].map(([p, t]) => {
       const w = d[p][days[0]], k = days.join(',');
-      return `<div class="time"><label><input type="checkbox" data-on="${p}" data-days="${k}" ${w ? 'checked' : ''}> ${t}</label>
-        ${[0, 1].map((i) => `<input type="time" data-time="${p}" data-days="${k}" data-i="${i}" value="${w?.[i] || ''}" ${w ? '' : 'disabled'}>`).join('')}</div>`;
+      return this._switch(`data-on="${p}" data-days="${k}"`, w, t) + (w ? `<div class="time">${[0, 1].map((i) => `<label>${i ? 'spätestens' : 'frühestens'}<input type="time" data-time="${p}" data-days="${k}" data-i="${i}" value="${w[i]}"></label>`).join('')}</div>` : '');
     }).join('')}</div>`;
-    return SP_GROUPS.map(([key, label, days]) => {
+    return '<p>Morgens fährt es bei Sonnenaufgang, abends bei Sonnenuntergang, jeweils innerhalb des Zeitfensters.</p>' + SP_GROUPS.map(([key, label, days]) => {
       const split = this['_split_' + key] || !same(days);
       return (split ? days.map((k) => row([k], SP_DAYS.find((x) => x[0] === k)[1])).join('') : row(days, label)) +
-        (same(days) ? `<button class="link" data-split="${key}">${split ? 'Zusammenfassen' : `${label}: Tage einzeln`}</button>` : '');
+        (same(days) ? `<button class="link" data-split="${key}">${split ? 'Tage zusammenfassen' : `${label}: Tage einzeln einstellen`}</button>` : '');
     }).join('');
   }
 
   _persons() {
     const list = Object.keys(this._hass.states).filter((id) => id.startsWith('person.'));
-    return '<p>Die Automatik fährt nur, wenn alle angehakten Personen abwesend sind. Ohne Haken fährt sie immer.</p>' +
-      list.map((id) => `<div class="item"><label><input type="checkbox" data-person="${id}" ${this._data.persons.includes(id) ? 'checked' : ''}> ${spEsc(spName(this._hass, id))}</label></div>`).join('');
+    return '<p>Die Automatik fährt nur, wenn alle eingeschalteten Personen abwesend sind. Ist niemand eingeschaltet, fährt sie immer.</p>' +
+      `<div class="card pad">${list.map((id) => this._switch(`data-person="${id}"`, this._data.persons.includes(id), spEsc(spName(this._hass, id)))).join('')}</div>`;
   }
 
   _view() {
     const c = { ...SP_DEFAULTS, ...this._config };
-    const select = (key, label, options) => `<div class="item row"><span>${label}</span><select data-cfg="${key}">${options.map(([v, t]) => `<option value="${v}" ${String(c[key]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`;
-    const floors = spByFloor(this._hass, Object.keys(this._data.covers));
-    return `<div class="item row"><span>Titel</span><input type="text" data-title value="${spEsc(c.title)}"></div>` +
-      select('columns', 'Fenster je Zeile', [[2, '2'], [3, '3'], [4, '4']]) +
-      select('controls', 'Direkt in der Kachel', [['both', 'Knöpfe und Regler'], ['buttons', 'Knöpfe (Regler im Popup)'], ['slider', 'Regler (Knöpfe im Popup)']]) +
-      select('buttons', 'Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk']]) +
-      (c.buttons === 'floors' ? `<div class="opts">${floors.map((f) => `<label><input type="checkbox" data-floor="${spEsc(f.name)}" ${!c.floors.length || c.floors.includes(f.name) ? 'checked' : ''}> ${spEsc(f.name)}</label>`).join('')}</div>` : '') +
-      `<div class="item"><label><input type="checkbox" data-always ${c.highlight_always ? 'checked' : ''}> Hervorgehobene Fenster nicht mit einklappen</label></div>`;
+    const pick = (key, label, options) => `<em>${label}</em>${this._chips(`data-cfg="${key}"`, c[key], options)}`;
+    const floors = this._floorsUsed();
+    return `<div class="card pad"><em>Titel</em><input type="text" data-title value="${spEsc(c.title)}">` +
+      pick('columns', 'Fenster je Zeile', [[2, '2'], [3, '3'], [4, '4']]) +
+      pick('controls', 'Direkt in der Kachel', [['both', 'Beides'], ['buttons', 'Nur Knöpfe'], ['slider', 'Nur Regler']]) +
+      pick('buttons', 'Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk']]) +
+      (c.buttons === 'floors' ? floors.map((f) => this._switch(`data-floor="${spEsc(f.name)}"`, !c.floors.length || c.floors.includes(f.name), spEsc(f.name))).join('') : '') +
+      this._switch('data-always', c.highlight_always, 'Hervorgehobene Fenster nicht mit einklappen') + '</div>';
   }
 
   _render() {
     const d = this._data;
     const tabs = [['covers', 'Fenster'], ['times', 'Zeiten'], ['persons', 'Anwesenheit'], ['view', 'Anzeige']];
     const body = d ? { covers: () => this._covers(), times: () => this._times(), persons: () => this._persons(), view: () => this._view() }[this._tab]() : '';
-    this.shadowRoot.innerHTML = `<style>
-      :host{display:block;font-size:14px}.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
-      button{font:inherit;border:0;border-radius:16px;padding:6px 12px;background:#D9D9D9;color:#000;cursor:pointer}button.sel{background:#5B9BD5}
-      button.link{background:none;color:#5B9BD5;padding:6px 0}h3{font-size:12px;margin:12px 0 2px;color:var(--secondary-text-color)}
-      .item{padding:8px 0;border-bottom:1px solid var(--divider-color)}.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
-      .opts{display:flex;flex-wrap:wrap;gap:10px;padding:6px 0 0 22px;align-items:center}.time{display:flex;gap:8px;align-items:center;margin-top:6px}.time label{width:92px}
-      select,input{font:inherit}input[type=number]{width:56px}p,.note{font-size:12px;color:var(--secondary-text-color)}.err{color:var(--error-color)}
-    </style><div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${this._tab === k ? 'sel' : ''}">${t}</button>`).join('')}</div>
+    this.shadowRoot.innerHTML = `<style>${SP_EDIT_CSS}</style><div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${this._tab === k ? 'sel' : ''}">${t}</button>`).join('')}</div>
     ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}
-    ${this._tab !== 'view' ? '<div class="note">Änderungen hier werden sofort gespeichert.</div>' : ''}`;
+    <p>${{ covers: 'Regeln werden sofort gespeichert. Reihenfolge und Hervorheben erst mit "Speichern".', times: 'Wird sofort gespeichert.', persons: 'Wird sofort gespeichert.', view: 'Wird mit "Speichern" übernommen.' }[this._tab]}</p>`;
     this._bind();
   }
 
+  /* New order of one floor; other floors keep theirs. */
+  _reorder(ids) {
+    this._set('order', this._floorsUsed().flatMap((f) => (f.ids.includes(ids[0]) ? ids : f.ids)));
+  }
+
+  _drag(grip, ev) {
+    ev.preventDefault();
+    const row = grip.closest('[data-row]'), list = row.parentElement;
+    grip.setPointerCapture(ev.pointerId);
+    row.classList.add('drag');
+    const move = (e) => {
+      const before = [...list.children].find((el) => el !== row && e.clientY < el.getBoundingClientRect().top + el.offsetHeight / 2);
+      if (before !== row.nextElementSibling) {
+        // Move the neighbours, not the dragged row, so the pointer capture survives.
+        const rest = [...list.children].filter((el) => el !== row);
+        const at = before ? rest.indexOf(before) : rest.length;
+        rest.slice(0, at).forEach((el) => list.insertBefore(el, row));
+        rest.slice(at).reverse().forEach((el) => list.insertBefore(el, row.nextElementSibling));
+      }
+    };
+    const end = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
+      this._reorder([...list.children].map((el) => el.dataset.row));
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  }
+
   _bind() {
-    const q = (sel, ev, fn) => this.shadowRoot.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, (e) => { e.stopPropagation(); fn(el); }));
+    const q = (sel, ev, fn) => this.shadowRoot.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, (e) => { e.stopPropagation(); fn(el, e); }));
     q('[data-tab]', 'click', (el) => { this._tab = el.dataset.tab; this._render(); });
     const d = this._data;
     if (!d) return;
     const covers = () => structuredClone(d.covers);
     const cover = (id, change) => { const c = covers(); Object.assign(c[id], change); this._save({ covers: c }); };
-    const use = (id, on) => { const c = covers(); if (on) c[id] = { open: true, evening: 'close', position: 20 }; else delete c[id]; this._save({ covers: c }); };
-    q('[data-use]', 'change', (el) => use(el.dataset.use, el.checked));
-    q('[data-add]', 'change', (el) => el.value && use(el.value, true));
-    q('[data-open]', 'change', (el) => cover(el.dataset.open, { open: el.checked }));
-    q('[data-mode]', 'change', (el) => cover(el.dataset.mode, { evening: el.value }));
-    q('[data-pos]', 'change', (el) => cover(el.dataset.pos, { position: Math.max(0, Math.min(100, Math.round(Number(el.value) || 0))) }));
+    const add = (id) => { const c = covers(); c[id] = { open: true, evening: 'close', position: 20 }; this._sel = id; this._save({ covers: c }); };
+    q('[data-sel]', 'click', (el) => { this._sel = this._sel === el.dataset.sel ? null : el.dataset.sel; this._render(); });
+    q('[data-grip]', 'pointerdown', (el, e) => this._drag(el, e));
+    q('[data-step]', 'click', (el) => {
+      const ids = [...this._floorsUsed().find((f) => f.ids.includes(el.dataset.id)).ids];
+      const i = ids.indexOf(el.dataset.id), j = i + Number(el.dataset.step);
+      if (j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      this._reorder(ids);
+    });
+    q('[data-copy]', 'click', (el) => {
+      const c = covers(), rule = c[el.dataset.copy];
+      this._floorsUsed().find((f) => f.ids.includes(el.dataset.copy)).ids.forEach((id) => { c[id] = { ...rule }; });
+      this._save({ covers: c });
+    });
+    q('[data-add]', 'click', (el) => add(el.dataset.add));
+    q('[data-addsel]', 'change', (el) => el.value && add(el.value));
+    q('[data-remove]', 'click', (el) => { const c = covers(); delete c[el.dataset.remove]; this._save({ covers: c }); });
+    q('[data-open]', 'click', (el) => cover(el.dataset.open, { open: el.dataset.v === 'true' }));
+    q('[data-mode]', 'click', (el) => cover(el.dataset.mode, { evening: el.dataset.v }));
+    q('[data-pos]', 'input', (el) => { el.nextElementSibling.textContent = `${el.value} %`; });
+    q('[data-pos]', 'change', (el) => cover(el.dataset.pos, { position: Number(el.value) }));
     q('[data-hl]', 'change', (el) => { const hl = (this._config.highlight || []).filter((x) => x !== el.dataset.hl); this._set('highlight', el.checked ? [...hl, el.dataset.hl] : hl); });
     q('[data-person]', 'change', (el) => this._save({ persons: el.checked ? [...d.persons, el.dataset.person] : d.persons.filter((p) => p !== el.dataset.person) }));
     const week = (part, days, value) => { const w = { ...d[part] }; days.split(',').forEach((k) => { w[k] = value(w[k]); }); this._save({ [part]: w }); };
@@ -334,11 +426,37 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-time]', 'change', (el) => week(el.dataset.time, el.dataset.days, (old) => { const v = [...(old || SP_PART[el.dataset.time])]; v[Number(el.dataset.i)] = el.value; return v; }));
     q('[data-split]', 'click', (el) => { const k = '_split_' + el.dataset.split; this[k] = !this[k]; this._render(); });
     q('[data-title]', 'change', (el) => this._set('title', el.value));
-    q('[data-cfg]', 'change', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.value) : el.value));
+    q('[data-cfg]', 'click', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.dataset.v) : el.dataset.v));
     q('[data-always]', 'change', (el) => this._set('highlight_always', el.checked));
     q('[data-floor]', 'change', () => this._set('floors', [...this.shadowRoot.querySelectorAll('[data-floor]')].filter((x) => x.checked).map((x) => x.dataset.floor)));
   }
 }
+
+const SP_EDIT_CSS = `
+:host{display:block;font-size:14px;color:var(--primary-text-color);--soft:rgba(128,128,128,.14)}
+button{font:inherit;color:inherit;border:0;background:var(--soft);border-radius:12px;padding:8px 10px;cursor:pointer}
+button.sel{background:#5B9BD5;color:#000;font-weight:600}
+.tabs{display:grid;grid-template-columns:repeat(4,auto);gap:3px;padding:3px;background:var(--soft);border-radius:16px;margin-bottom:10px}
+.tabs button{background:none;padding:8px 2px;font-size:13px}.tabs button.sel{background:#5B9BD5}
+h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-text-color);margin:8px 2px}
+.list{display:flex;flex-direction:column;gap:6px}
+.card{background:var(--soft);border-radius:16px;overflow:hidden}.card.hl{box-shadow:inset 0 0 0 2px #5B9BD5}.card.drag{background:#5B9BD555;box-shadow:0 6px 16px #0006}
+.card.pad{padding:10px 12px;margin-bottom:8px}
+.line{display:flex;align-items:stretch}.grip{background:none;font-size:22px;padding:0 12px;touch-action:none;cursor:grab;color:var(--secondary-text-color)}
+.main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;text-align:left;padding:6px 10px 6px 0}
+.main .win{width:30px;height:39px;flex:none}.main span{flex:1;min-width:0;display:flex;flex-direction:column}small{font-size:11px;color:var(--secondary-text-color)}
+.body{padding:0 12px 12px}em{display:block;font-style:normal;font-size:12px;color:var(--secondary-text-color);margin:10px 0 4px}
+.chips{display:flex;gap:4px}.chips button{flex:1;padding:8px 2px;font-size:13px}.chips.wrap{flex-wrap:wrap}.chips.wrap button{flex:none;padding:8px 12px}
+.range{display:flex;align-items:center;gap:10px;margin-top:8px}.range input{flex:1;accent-color:#5B9BD5}output{width:48px;text-align:right}
+.sw{display:flex;align-items:center;gap:10px;padding:10px 0 2px;cursor:pointer}.sw span{flex:1}.sw input{position:absolute;opacity:0;width:0;height:0}
+.sw b{width:38px;height:22px;border-radius:22px;background:#80808066;position:relative;flex:none}.sw b::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:16px;background:#fff;transition:left .15s}
+.sw input:checked+b{background:#5B9BD5}.sw input:checked+b::after{left:19px}.sw input:focus-visible+b{outline:2px solid #5B9BD5;outline-offset:2px}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:12px}.acts button{font-size:12px}.del{color:var(--error-color,#c33)}
+.time{display:flex;gap:8px;margin:6px 0 4px}.time label{flex:1;font-size:11px;color:var(--secondary-text-color)}
+input[type=time],input[type=text],select{box-sizing:border-box;width:100%;font:inherit;color:var(--primary-text-color);background:var(--soft);border:1px solid var(--divider-color);border-radius:10px;padding:8px}
+option{background:var(--card-background-color,#222);color:var(--primary-text-color,#eee)}
+.link{background:none;color:#5B9BD5;padding:4px 2px 10px}.err{color:var(--error-color)}
+`;
 
 customElements.define('shutter-plan-card', ShutterPlanCard);
 customElements.define('shutter-plan-card-editor', ShutterPlanCardEditor);
