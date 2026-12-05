@@ -60,6 +60,7 @@ const spUpright = (input) => {
   const listen = (how) => [['pointermove', move], ['pointerup', up], ['pointercancel', cancel]].forEach(([t, f]) => window[how](t, f));
   const end = () => { clearTimeout(timer); box.classList.remove('on'); start = null; listen('removeEventListener'); };
   knob.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
     start = { y: e.clientY, v: Number(input.value), on: false };
     listen('addEventListener');
     timer = setTimeout(() => { if (start) { start.on = true; box.classList.add('on'); } }, 180);
@@ -475,7 +476,7 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .nm{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pc{font-size:10px;color:var(--mut);white-space:nowrap}
 .seg{display:flex;margin-top:5px;background:var(--seg);border-radius:12px;color:var(--ic)}.seg button{flex:1;height:34px;min-width:0}
 .ctl{display:contents}.tight .ctl{display:flex;gap:2px;align-items:stretch;justify-content:center;width:100%;margin-top:4px}.tight .ctl .seg{flex:1;min-width:0;margin:0}
-.vs input{display:none!important}.vs{position:relative;flex:1;min-width:0;min-height:96px;touch-action:pan-y}.vs .tr{position:absolute;top:11px;bottom:11px;left:50%;width:8px;margin-left:-4px;border-radius:8px;background:var(--seg)}
+.vs input{display:none!important}.vs{user-select:none;-webkit-user-select:none;position:relative;flex:1;min-width:0;min-height:96px;touch-action:pan-y}.vs .tr{position:absolute;top:11px;bottom:11px;left:50%;width:8px;margin-left:-4px;border-radius:8px;background:var(--seg)}
 .vs i{position:absolute;left:0;right:0;bottom:0;height:var(--v);border-radius:8px;background:#5B9BD5}.vs b{position:absolute;left:50%;bottom:var(--v);width:20px;height:20px;margin:0 0 -10px -10px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008;touch-action:none;cursor:grab}.vs.on b{box-shadow:0 0 0 5px #5B9BD580}
 .tight .grid{gap:4px}.tight .tile{padding-left:2px;padding-right:2px;min-width:0}.tight .tile .seg{flex-direction:column;display:flex}.tight .nm,.tight .pc{font-size:10px}.tight .tile mark{font-size:8px;padding:1px 3px}
 .swipe{display:block;touch-action:pan-y;cursor:pointer}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
