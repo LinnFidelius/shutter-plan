@@ -86,4 +86,7 @@ async def test_integration(hass, hass_ws_client, freezer):
     hass.states.async_set("sun.sun", "below_horizon")
     await hass.async_block_till_done()
     assert len(close) == 1  # only once per day
+    await client.send_json({"id": 3, "type": "shutter_plan/move", "direction": "down", "entities": ["cover.deko", "cover.normal", "cover.other"]})
+    assert (await client.receive_json())["success"]
+    assert close[-1].data["entity_id"] == ["cover.normal"]
     assert await hass.config_entries.async_unload(entry.entry_id)

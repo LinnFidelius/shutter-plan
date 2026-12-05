@@ -100,10 +100,11 @@ async def ws_save(hass, connection, msg):
     {
         vol.Required("type"): f"{DOMAIN}/move",
         vol.Required("direction"): vol.In(("up", "down")),
+        vol.Optional("entities"): [cv.entity_domain("cover")],
     }
 )
 @websocket_api.async_response
 async def ws_move(hass, connection, msg):
     if manager := _manager(hass, connection, msg):
-        await manager.async_move(msg["direction"])
+        await manager.async_move(msg["direction"], msg.get("entities"))
         connection.send_result(msg["id"])

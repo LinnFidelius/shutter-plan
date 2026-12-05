@@ -6,6 +6,8 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Zeitfenster morgens und abends je Wochentag
 - Je Fenster: morgens öffnen; abends zu, um Mitternacht, bis zu einer Position oder nur manuell
 - Automatik nur, wenn alle gewählten Personen abwesend sind
+- Je Fenster Knöpfe und Positionsregler, nach Stockwerken, 2 bis 4 je Zeile, einzelne hervorhebbar
+- Alle Einstellungen im Karteneditor; nicht erkannte Fenster manuell hinzufügbar
 - Karte `custom:shutter-plan-card`; die Automatik ist nach der Einrichtung ausgeschaltet
 
 ## Installation

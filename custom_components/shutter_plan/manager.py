@@ -71,8 +71,11 @@ class ShutterPlan:
             await self.store.async_save(self.data)
         await self.async_move(action)
 
-    async def async_move(self, action: str) -> None:
-        moves = logic.plan(self.data["covers"], action)
+    async def async_move(self, action: str, only: list[str] | None = None) -> None:
+        covers = self.data["covers"]
+        if only is not None:
+            covers = {k: v for k, v in covers.items() if k in only}
+        moves = logic.plan(covers, action)
         for service, key in (("open_cover", "open"), ("close_cover", "close")):
             if moves[key]:
                 await self.hass.services.async_call(
