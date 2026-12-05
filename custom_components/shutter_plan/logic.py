@@ -61,6 +61,8 @@ def plan(covers: dict, action: str) -> dict:
     """
     result: dict = {"open": [], "close": [], "position": {}}
     for entity_id, cfg in covers.items():
+        if action in ("up", "down") and cfg.get("skip_all"):
+            continue
         mode = cfg.get("evening", "manual")
         if action in ("morning", "up"):
             if cfg.get("open"):

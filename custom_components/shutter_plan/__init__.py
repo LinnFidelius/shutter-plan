@@ -35,6 +35,7 @@ COVER = vol.Schema(
         vol.Required("open"): bool,
         vol.Required("evening"): vol.In(MODES),
         vol.Optional("position", default=20): vol.All(int, vol.Range(0, 100)),
+        vol.Optional("skip_all", default=False): bool,
     }
 )
 

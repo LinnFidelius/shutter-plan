@@ -90,3 +90,13 @@ async def test_integration(hass, hass_ws_client, freezer):
     assert (await client.receive_json())["success"]
     assert close[-1].data["entity_id"] == ["cover.normal"]
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def test_skip_all_only_affects_buttons():
+    from custom_components.shutter_plan import logic
+
+    covers = {"cover.a": {"open": True, "evening": "close", "skip_all": True}}
+    assert logic.plan(covers, "up")["open"] == []
+    assert logic.plan(covers, "down")["close"] == []
+    assert logic.plan(covers, "morning")["open"] == ["cover.a"]
+    assert logic.plan(covers, "evening")["close"] == ["cover.a"]
