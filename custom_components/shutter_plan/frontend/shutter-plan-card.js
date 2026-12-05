@@ -38,13 +38,16 @@ const spSwipe = (input) => {
   box.append(input);
   input.style.pointerEvents = 'none';
   let start = null;
-  box.addEventListener('pointerdown', (e) => { start = { x: e.clientX, y: e.clientY, v: Number(input.value), on: false }; });
+  box.addEventListener('pointerdown', (e) => {
+    const r = box.getBoundingClientRect(), handle = r.left + (Number(input.value) / 100) * r.width;
+    start = Math.abs(e.clientX - handle) > 28 ? null : { x: e.clientX, y: e.clientY, v: Number(input.value), on: false };
+  });
   box.addEventListener('pointermove', (e) => {
     if (!start) return;
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
     if (!start.on) {
       if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { start = null; return; }
-      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 2) return;
       start.on = true;
       start.x = e.clientX;
       box.setPointerCapture?.(e.pointerId);
@@ -58,6 +61,30 @@ const spSwipe = (input) => {
     start = null;
   });
 };
+/* A touch that scrolls (or stops a running scroll) must not press anything. */
+const spCalm = (host, root) => {
+  let start = null, moved = false, scrolled = 0;
+  const onScroll = () => { scrolled = Date.now(); if (start) moved = true; };
+  const nodes = [];
+  for (let n = host; n; n = n.parentNode || n.host) nodes.push(n);
+  nodes.push(window);
+  nodes.forEach((n) => n.addEventListener('scroll', onScroll, { passive: true }));
+  root.addEventListener('scroll', (e) => { if (!e.target.classList?.contains('wheel')) onScroll(); }, { capture: true, passive: true });
+  root.addEventListener('pointerdown', (e) => { start = { x: e.clientX, y: e.clientY }; moved = Date.now() - scrolled < 250; }, true);
+  root.addEventListener('pointermove', (e) => { if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) moved = true; }, true);
+  root.addEventListener('pointercancel', () => { moved = true; }, true);
+  root.addEventListener('click', (e) => {
+    const block = moved && e.detail !== 0;
+    start = null;
+    moved = false;
+    if (block) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+};
+/* Last known settings, so a rebuilt card or preview is never empty for a moment. */
+const spCache = { data: null };
+const SP_COLORS_MORE = ['#F2F2F2', '#D9D9D9', '#BFBFBF', '#A6A6A6', '#808080', '#FFFFFF', '#FFF3B0', '#FFD54F', '#FFB300', '#FF8A65', '#E57373', '#81C784', '#4DD0E1', '#9575CD'];
+/* Floors hidden in the top area; old configs listed the shown ones instead. */
+const spHidden = (cfg, names) => cfg.floors_off ?? (cfg.floors?.length ? names.filter((n) => !cfg.floors.includes(n)) : []);
 const SP_COLORS = ['#FFE8A2', '#FFC20D', '#FFFFCC', '#CC9900', '#EF8D4B', '#F8CBAD', '#FF9999', '#FFCCFF', '#CCCCFF', '#CCFFFF', '#BCDFCE', '#C6E0B4', '#9AC1E4', '#5B9BD5', '#8497B0', '#EDEDED'];
 const spColor = (v) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : '#FFE8A2');
 const spHue = (h) => '#' + [0, 8, 4].map((n) => Math.round(255 * (0.75 - 0.25 * Math.max(-1, Math.min((n + h / 30) % 12 - 3, 9 - (n + h / 30) % 12, 1)))).toString(16).padStart(2, '0')).join('').toUpperCase();
@@ -145,7 +172,7 @@ class ShutterPlanCard extends HTMLElement {
   getCardSize() { return this._open ? 10 : 3; }
 
   connectedCallback() {
-    this._onData = (ev) => { this._data = ev.detail; this._render(); };
+    this._onData = (ev) => { this._data = spCache.data = ev.detail; this._render(); };
     window.addEventListener('shutter-plan-data', this._onData);
     if (this._hass && this.shadowRoot) this._load();
   }
@@ -153,12 +180,18 @@ class ShutterPlanCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    if (!this.shadowRoot) { this.attachShadow({ mode: 'open' }); this._load(); return; }
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: 'open' });
+      spCalm(this, this.shadowRoot);
+      if (spCache.data) { this._data = spCache.data; this._render(); }
+      this._load();
+      return;
+    }
     if (this._signature() !== this._sig && !this._dragging) this._render();
   }
 
   async _load() {
-    try { this._data = await this._hass.callWS({ type: 'shutter_plan/get' }); this._error = ''; }
+    try { this._data = spCache.data = await this._hass.callWS({ type: 'shutter_plan/get' }); this._error = ''; }
     catch (e) { this._error = e.message || 'Integration "Shutter Plan" nicht eingerichtet'; }
     this._render();
   }
@@ -199,6 +232,7 @@ class ShutterPlanCard extends HTMLElement {
   _controls(id, kind) {
     const s = this._hass.states[id];
     const off = !s || s.state === 'unavailable' ? 'disabled' : '';
+    if (kind === 'none') return '';
     const buttons = `<div class="seg">${[['open_cover','up','hoch'], ['stop_cover','stop','stopp'], ['close_cover','down','runter']].map(([svc, icon, label]) =>
       `<button data-svc="${svc}" data-id="${id}" aria-label="${label}" ${off}>${spIcon(icon, icon === 'stop' ? 16 : 18)}</button>`).join('')}</div>`;
     const canSet = (s?.attributes.supported_features ?? 0) & 4;
@@ -251,7 +285,8 @@ class ShutterPlanCard extends HTMLElement {
       const floors = spByFloor(this._hass, ids, cfg.floor_of).map((f) => ({ ...f, ids: spSort(f.ids, cfg.order) }));
       const open = ids.filter((id) => this._pos(id) > 0).length;
       const moving = ids.filter((id) => this._moving(id)).length;
-      const selected = floors.filter((f) => !cfg.floors.length || cfg.floors.includes(f.name));
+      const hidden = spHidden(cfg, floors.map((f) => f.name));
+      const selected = floors.filter((f) => !hidden.includes(f.name));
       const top = cfg.buttons === 'floors'
         ? selected.map((f) => `<div class="floor"><span>${spEsc(f.name)}</span>
             <button class="up" data-move="up" data-floor="${spEsc(f.name)}" aria-label="${spEsc(f.name)} hoch">${spIcon('up')}</button>
@@ -419,9 +454,29 @@ class ShutterPlanCardEditor extends HTMLElement {
   setConfig(config) { this._config = { ...config }; if (this._data) this._render(); }
   set hass(hass) {
     this._hass = hass;
-    if (!this.shadowRoot) { this.attachShadow({ mode: 'open' }); this._tab = 'covers'; this._load(); }
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: 'open' });
+      spCalm(this, this.shadowRoot);
+      this._tab = 'covers';
+      if (spCache.data) { this._data = spCache.data; this._render(); }
+      this._loadPicker();
+      this._load();
+    } else {
+      const picker = this.shadowRoot.querySelector('ha-selector');
+      if (picker) picker.hass = hass;
+    }
   }
 
+  /* Home Assistant loads its entity picker only on demand; ask a built-in editor for it. */
+  async _loadPicker() {
+    if (customElements.get('ha-selector') || !window.loadCardHelpers) return;
+    try {
+      const card = (await window.loadCardHelpers()).createCardElement({ type: 'entities', entities: [] });
+      await card.constructor.getConfigElement();
+      await customElements.whenDefined('ha-selector');
+      if (this._data) this._render();
+    } catch (e) { /* the own search list stays */ }
+  }
   async _load() {
     try { this._data = await this._hass.callWS({ type: 'shutter_plan/get' }); this._error = ''; }
     catch (e) { this._error = e.message || 'Integration "Shutter Plan" nicht eingerichtet'; }
@@ -429,7 +484,7 @@ class ShutterPlanCardEditor extends HTMLElement {
   }
   async _save(changes) {
     try {
-      this._data = await this._hass.callWS({ type: 'shutter_plan/save', ...changes });
+      this._data = spCache.data = await this._hass.callWS({ type: 'shutter_plan/save', ...changes });
       this._error = '';
       window.dispatchEvent(new CustomEvent('shutter-plan-data', { detail: this._data }));
     } catch (e) { this._error = 'Nicht gespeichert: ' + (e.message || e.code); }
@@ -535,6 +590,7 @@ class ShutterPlanCardEditor extends HTMLElement {
 
   /* Search all cover entities, including groups and ones that were not detected. */
   _adder() {
+    if (customElements.get('ha-selector')) return '<h3>Entität hinzufügen</h3><div data-picker></div><p>Zur Auswahl stehen alle Entitäten vom Typ "cover".</p>';
     const list = Object.keys(this._hass.states).filter((id) => id.startsWith('cover.') && !this._data.covers[id]).sort((a, b) => spName(this._hass, a).localeCompare(spName(this._hass, b)));
     return `<button class="add" data-adding aria-expanded="${!!this._adding}">+ Entität hinzufügen</button>` + (this._adding
       ? `<input type="text" data-search placeholder="Name oder Entitäts-ID suchen" value="${spEsc(this._query || '')}"><div class="pick">${list.map((id) => `<button data-add="${id}" data-text="${spEsc(`${spName(this._hass, id)} ${id}`.toLowerCase())}"><strong>${spEsc(spName(this._hass, id))}</strong><small>${spEsc(id)}${this._hass.states[id].attributes.entity_id ? ' · Gruppe' : ''}</small></button>`).join('')}</div>
@@ -584,22 +640,23 @@ class ShutterPlanCardEditor extends HTMLElement {
     const floors = this._floorsUsed();
     return `<div class="card pad"><em>Titel</em><input type="text" data-title value="${spEsc(c.title)}">` +
       pick('columns', 'Fenster je Zeile', [[2, '2'], [3, '3'], [4, '4']]) +
-      pick('controls', 'Direkt in der Kachel', [['both', 'Beides'], ['buttons', 'Nur Knöpfe'], ['slider', 'Nur Regler']]) +
+      pick('controls', 'Direkt in der Kachel', [['both', 'Beides'], ['buttons', 'Knöpfe'], ['slider', 'Regler'], ['none', 'Keine']]) +
       pick('buttons', 'Große Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk']]) +
       pick('floor_place', 'Etagenschalter', [['panel', 'In der Etage'], ['top', 'Oben gesammelt']]) +
       (c.floor_place === 'top' ? pick('floor_show', 'Oben sichtbar, wenn die Karte', [['closed', 'zu ist'], ['open', 'offen ist'], ['both', 'immer']]) : '') +
       (c.buttons === 'floors' || c.floor_place === 'top' ? '<em>Angezeigte Stockwerke</em>' : '') +
-      (c.buttons === 'floors' || c.floor_place === 'top' ? floors.map((f) => this._switch(`data-floor="${spEsc(f.name)}"`, !c.floors.length || c.floors.includes(f.name), spEsc(f.name))).join('') : '') +
+      (c.buttons === 'floors' || c.floor_place === 'top' ? floors.map((f) => this._switch(`data-floor="${spEsc(f.name)}"`, !spHidden(c, floors.map((x) => x.name)).includes(f.name), spEsc(f.name))).join('') : '') +
       pick('safety', 'Schutz vor versehentlichem Antippen', [['off', 'Aus'], ['hold', 'Gedrückt halten'], ['double', 'Zweimal tippen']]) +
       this._switch('data-always', c.highlight_always, 'Hervorgehobene Fenster nicht mit einklappen') +
-      `<em>Farbe der Hervorhebung</em><div class="swatches">${SP_COLORS.map((x) => `<button data-color="${x}" style="background:${x}" class="${spColor(c.highlight_color).toUpperCase() === x ? 'on' : ''}" aria-label="${x}"></button>`).join('')}</div>
+      `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
+      (this._colorOpen ? `<div class="swatches">${[...SP_COLORS, ...SP_COLORS_MORE].map((x) => `<button data-color="${x}" style="background:${x}" class="${spColor(c.highlight_color).toUpperCase() === x ? 'on' : ''}" aria-label="${x}"></button>`).join('')}</div>
       <em>Frei wählen</em><div class="range"><input class="hue" type="range" min="0" max="100" value="12" data-hue aria-label="Farbton"></div>
-      <div class="hex"><s style="background:${spColor(c.highlight_color)}"></s><input type="text" data-hex value="${spColor(c.highlight_color)}" maxlength="7" aria-label="Farbcode"></div></div>`;
+      <div class="hex"><s style="background:${spColor(c.highlight_color)}"></s><input type="text" data-hex value="${spColor(c.highlight_color)}" maxlength="7" aria-label="Farbcode"></div>` : '') + '</div>';
   }
 
   _render() {
     const d = this._data;
-    const tabs = [['covers', 'Fenster'], ['times', 'Zeiten'], ['persons', 'Abwesenheit'], ['view', 'Anzeige']];
+    const tabs = [['covers', 'Fenster'], ['times', 'Zeiten'], ['persons', 'Anwesenheit'], ['view', 'Anzeige']];
     const body = d ? { covers: () => this._covers(), times: () => this._times(), persons: () => this._persons(), view: () => this._view() }[this._tab]() : '';
     this.shadowRoot.innerHTML = `<style>${SP_EDIT_CSS}:host{--hl:${spColor(this._config.highlight_color)}}</style><div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${this._tab === k ? 'sel' : ''}">${t}</button>`).join('')}</div>
     ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}
@@ -662,6 +719,15 @@ class ShutterPlanCardEditor extends HTMLElement {
       this._save({ covers: c });
     });
     q('[data-add]', 'click', (el) => add(el.dataset.add));
+    const slot = this.shadowRoot.querySelector('[data-picker]');
+    if (slot) {
+      const picker = document.createElement('ha-selector');
+      picker.hass = this._hass;
+      picker.selector = { entity: { filter: { domain: 'cover' }, exclude_entities: Object.keys(d.covers) } };
+      picker.required = false;
+      picker.addEventListener('value-changed', (e) => { e.stopPropagation(); if (e.detail.value) add(e.detail.value); });
+      slot.append(picker);
+    }
     q('[data-adding]', 'click', () => { this._adding = !this._adding; this._query = ''; this._render(); });
     q('[data-search]', 'input', (el) => { this._query = el.value; this._filter(); });
     this._filter();
@@ -695,11 +761,16 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-title]', 'change', (el) => this._set('title', el.value));
     q('[data-cfg]', 'click', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.dataset.v) : el.dataset.v));
     q('[data-always]', 'change', (el) => this._set('highlight_always', el.checked));
+    q('[data-colorfold]', 'click', () => { this._colorOpen = !this._colorOpen; this._render(); });
     q('[data-color]', 'click', (el) => this._set('highlight_color', el.dataset.color));
     q('[data-hue]', 'input', (el) => { const c = spHue(el.value * 3.6), box = el.closest('.card'); box.querySelector('.hex s').style.background = c; box.querySelector('[data-hex]').value = c; });
     q('[data-hue]', 'change', (el) => this._set('highlight_color', spHue(el.value * 3.6)));
     q('[data-hex]', 'change', (el) => { const v = el.value.trim().replace(/^#?/, '#').toUpperCase(); if (spColor(v) === v) this._set('highlight_color', v); else el.value = spColor(this._config.highlight_color); });
-    q('[data-floor]', 'change', () => this._set('floors', [...this.shadowRoot.querySelectorAll('[data-floor]')].filter((x) => x.checked).map((x) => x.dataset.floor)));
+    q('[data-floor]', 'change', () => {
+      const off = [...this.shadowRoot.querySelectorAll('[data-floor]')].filter((x) => !x.checked).map((x) => x.dataset.floor);
+      this._config = { ...this._config, floors: [] };
+      this._set('floors_off', off);
+    });
   }
 }
 
@@ -712,13 +783,14 @@ button.sel{background:#5B9BD5;color:#000;font-weight:600}
 h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-text-color);margin:8px 2px}
 .list{display:flex;flex-direction:column;gap:6px}
 .card{background:var(--soft);border-radius:16px;overflow:hidden}.card.hl{box-shadow:inset 0 0 0 1.5px var(--hl)}
-.swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}.swatches button{height:32px;padding:0;border-radius:10px}.swatches button.on{box-shadow:0 0 0 3px var(--primary-text-color)}
+.colorfold{width:100%;display:flex;align-items:center;gap:10px;margin-top:10px;text-align:left}.colorfold span{flex:1}.colorfold s{width:22px;height:22px;border-radius:7px;flex:none}
+.swatches{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-top:8px}.swatches button{height:26px;min-width:0;padding:0;border-radius:7px}.swatches button.on{box-shadow:0 0 0 3px var(--primary-text-color)}
 .range input.hue{-webkit-appearance:none;appearance:none;height:18px;border-radius:9px;background:linear-gradient(90deg,#f88,#ff8,#8f8,#8ff,#88f,#f8f,#f88)}.hue::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:26px;border-radius:5px;background:#fff;box-shadow:0 1px 5px #000a}
 .hex{display:flex;gap:8px;align-items:center;margin-top:8px}.hex s{width:36px;height:36px;border-radius:10px;flex:none}
 .add{width:100%;margin-top:12px}.pick{display:flex;flex-direction:column;gap:4px;margin-top:6px;max-height:300px;overflow-y:auto}.pick button{text-align:left;display:flex;flex-direction:column}.pick button[hidden]{display:none}
 .chips.wrap button.sel{background:#5B9BD5}.card.drag{background:#5B9BD555;box-shadow:0 6px 16px #0006}
 .card.pad{padding:10px 12px;margin-bottom:8px}
-.line{display:flex;align-items:stretch}.grip{background:none;font-size:22px;padding:0 12px;touch-action:none;cursor:grab;color:var(--secondary-text-color)}
+.line{display:flex;align-items:stretch}.grip{background:none;font-size:22px;padding:0 6px;touch-action:none;cursor:grab;color:var(--secondary-text-color)}
 .main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;text-align:left;padding:6px 10px 6px 0}
 .main .win{width:30px;height:39px;flex:none}.main span{flex:1;min-width:0;display:flex;flex-direction:column}small{font-size:11px;color:var(--secondary-text-color)}
 .body{padding:0 12px 12px}em{display:block;font-style:normal;font-size:12px;color:var(--secondary-text-color);margin:10px 0 4px}
