@@ -7,7 +7,7 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Je Fenster morgens und abends: automatisch, zu einer frei wählbaren Uhrzeit, teilweise oder nur manuell
 - Fenstertypen (ein- und zweiflügelig, klein, Tür, Terrassentür), siehe `icons/`
 - Anwesenheitsregel getrennt für morgens und abends: alle weg, jemand weg, jemand da, alle da oder immer
-- Je Fenster Knöpfe und Positionsregler, nach Stockwerken, 2 bis 4 je Zeile, einzelne hervorhebbar
+- Je Fenster Knöpfe und Positionsregler, nach Stockwerken, 1 bis 6 je Zeile, einzelne hervorhebbar
 - Etagenschalter in der Etage oder oben gesammelt (sichtbar bei offener, geschlossener Karte oder immer)
 - Optionaler Tastenschutz (gedrückt halten oder zweimal tippen), frei wählbare Hervorhebungsfarbe
 - Beliebige cover-Entitäten per Suche hinzufügen

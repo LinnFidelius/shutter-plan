@@ -278,7 +278,7 @@ class ShutterPlanCard extends HTMLElement {
     this._sig = this._signature();
     const root = this.shadowRoot, cfg = this._config, d = this._data;
     const dark = this._hass.themes?.darkMode ?? true;
-    const cols = [2, 3, 4].includes(Number(cfg.columns)) ? Number(cfg.columns) : 4;
+    const cols = [1, 2, 3, 4, 5, 6].includes(Number(cfg.columns)) ? Number(cfg.columns) : 4;
     let body = '';
     if (d) {
       const ids = Object.keys(d.covers);
@@ -311,7 +311,7 @@ class ShutterPlanCard extends HTMLElement {
       popup = `<div class="veil" data-close><div class="pop"><div class="ph"><b>${spEsc(spName(this._hass, id))}</b><button class="x" data-x aria-label="schließen">&times;</button></div>
         <div class="big">${spWindow(this._pos(id), spType(cfg, id, spName(this._hass, id)))}</div><div class="pc">${this._pos(id)} %</div>${this._controls(id, 'both')}</div></div>`;
     }
-    root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)}">
+    root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}${cols > 4 ? ' tight' : ''}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)}">
       ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}</ha-card>${popup ? `<div class="${dark ? 'dk' : 'lt'}">${popup}</div>` : ''}`;
     this._bind();
   }
@@ -437,6 +437,7 @@ mark{position:absolute;right:5px;top:5px;display:flex;gap:2px;align-items:center
 mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;padding:2px 3px}
 .nm{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pc{font-size:10px;color:var(--mut);white-space:nowrap}
 .seg{display:flex;margin-top:5px;background:var(--seg);border-radius:12px;color:var(--ic)}.seg button{flex:1;height:34px;min-width:0}
+.tight .grid{gap:4px}.tight .tile{padding-left:2px;padding-right:2px;min-width:0}.tight .tile .seg{flex-direction:column;display:flex}.tight .nm,.tight .pc{font-size:10px}.tight .tile mark{font-size:8px;padding:1px 3px}
 .swipe{display:block;touch-action:pan-y;cursor:pointer}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
 .sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 var(--p),var(--seg) var(--p))}
 .sl::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:16px;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
@@ -639,14 +640,15 @@ class ShutterPlanCardEditor extends HTMLElement {
     const pick = (key, label, options) => `<em>${label}</em>${this._chips(`data-cfg="${key}"`, c[key], options)}`;
     const floors = this._floorsUsed();
     return `<div class="card pad"><em>Titel</em><input type="text" data-title value="${spEsc(c.title)}">` +
-      pick('columns', 'Fenster je Zeile', [[2, '2'], [3, '3'], [4, '4']]) +
+      pick('columns', 'Fenster je Zeile', [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)])) +
       pick('controls', 'Direkt in der Kachel', [['both', 'Beides'], ['buttons', 'Knöpfe'], ['slider', 'Regler'], ['none', 'Keine']]) +
       pick('buttons', 'Große Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk']]) +
       pick('floor_place', 'Etagenschalter', [['panel', 'In der Etage'], ['top', 'Oben gesammelt']]) +
       (c.floor_place === 'top' ? pick('floor_show', 'Oben sichtbar, wenn die Karte', [['closed', 'zu ist'], ['open', 'offen ist'], ['both', 'immer']]) : '') +
       (c.buttons === 'floors' || c.floor_place === 'top' ? '<em>Angezeigte Stockwerke</em>' : '') +
       (c.buttons === 'floors' || c.floor_place === 'top' ? floors.map((f) => this._switch(`data-floor="${spEsc(f.name)}"`, !spHidden(c, floors.map((x) => x.name)).includes(f.name), spEsc(f.name))).join('') : '') +
-      pick('safety', 'Schutz vor versehentlichem Antippen', [['off', 'Aus'], ['hold', 'Gedrückt halten'], ['double', 'Zweimal tippen']]) +
+      pick('safety', `Schutz vor versehentlichem Antippen <button class="info" data-info aria-label="Erklärung" aria-expanded="${!!this._info}">i</button>`, [['off', 'Aus'], ['hold', 'Gedrückt halten'], ['double', 'Zweimal tippen']]) +
+      (this._info ? '<p class="help">Gilt für alle Tasten, die einen Rollladen fahren. Stopp reagiert immer sofort.<br><b>Aus:</b> ein Tippen fährt.<br><b>Gedrückt halten:</b> Taste etwa eine halbe Sekunde halten, bis sie gefüllt ist.<br><b>Zweimal tippen:</b> erstes Tippen färbt die Taste gelb, ein zweites innerhalb von 2,5 Sekunden fährt.</p>' : '') +
       this._switch('data-always', c.highlight_always, 'Hervorgehobene Fenster nicht mit einklappen') +
       `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
       (this._colorOpen ? `<div class="swatches">${[...SP_COLORS, ...SP_COLORS_MORE].map((x) => `<button data-color="${x}" style="background:${x}" class="${spColor(c.highlight_color).toUpperCase() === x ? 'on' : ''}" aria-label="${x}"></button>`).join('')}</div>
@@ -761,6 +763,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-title]', 'change', (el) => this._set('title', el.value));
     q('[data-cfg]', 'click', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.dataset.v) : el.dataset.v));
     q('[data-always]', 'change', (el) => this._set('highlight_always', el.checked));
+    q('[data-info]', 'click', () => { this._info = !this._info; this._render(); });
     q('[data-colorfold]', 'click', () => { this._colorOpen = !this._colorOpen; this._render(); });
     q('[data-color]', 'click', (el) => this._set('highlight_color', el.dataset.color));
     q('[data-hue]', 'input', (el) => { const c = spHue(el.value * 3.6), box = el.closest('.card'); box.querySelector('.hex s').style.background = c; box.querySelector('[data-hex]').value = c; });
@@ -783,6 +786,7 @@ button.sel{background:#5B9BD5;color:#000;font-weight:600}
 h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-text-color);margin:8px 2px}
 .list{display:flex;flex-direction:column;gap:6px}
 .card{background:var(--soft);border-radius:16px;overflow:hidden}.card.hl{box-shadow:inset 0 0 0 1.5px var(--hl)}
+.info{width:22px;height:22px;min-width:0;padding:0;border-radius:50%;margin-left:6px;font:italic 700 13px serif}.help{background:var(--soft);border-radius:12px;padding:10px;line-height:1.6}
 .colorfold{width:100%;display:flex;align-items:center;gap:10px;margin-top:10px;text-align:left}.colorfold span{flex:1}.colorfold s{width:22px;height:22px;border-radius:7px;flex:none}
 .swatches{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-top:8px}.swatches button{height:26px;min-width:0;padding:0;border-radius:7px}.swatches button.on{box-shadow:0 0 0 3px var(--primary-text-color)}
 .range input.hue{-webkit-appearance:none;appearance:none;height:18px;border-radius:9px;background:linear-gradient(90deg,#f88,#ff8,#8f8,#8ff,#88f,#f8f,#f88)}.hue::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:26px;border-radius:5px;background:#fff;box-shadow:0 1px 5px #000a}
