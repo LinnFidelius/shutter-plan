@@ -13,7 +13,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 
-from .const import CARD_URL, DAYS, DOMAIN, MODES, MORNING_MODES, VERSION
+from .const import CARD_URL, DAYS, DOMAIN, MODES, MORNING_MODES, RULES, VERSION
 from .manager import ShutterPlan
 
 
@@ -87,6 +87,7 @@ async def ws_get(hass, connection, msg):
         vol.Required("type"): f"{DOMAIN}/save",
         vol.Optional("enabled"): bool,
         vol.Optional("persons"): [cv.entity_domain("person")],
+        vol.Optional("when"): {vol.In(("morning", "evening")): vol.In(RULES)},
         vol.Optional("morning"): WEEK,
         vol.Optional("evening"): WEEK,
         vol.Optional("covers"): {cv.entity_domain("cover"): COVER},

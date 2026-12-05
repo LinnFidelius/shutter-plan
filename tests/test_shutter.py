@@ -121,3 +121,17 @@ def test_morning_rules():
     assert logic.timed_open(d, monday) == ["cover.time"]
     assert logic.plan({"cover.time": d["covers"]["cover.time"]}, "timed_open")["open"] == ["cover.time"]
     assert logic.plan(d["covers"], "up")["open"] == ["cover.old", "cover.time"]
+
+
+def test_presence_rules():
+    from custom_components.shutter_plan import logic
+
+    mixed = ["home", "not_home"]
+    assert not logic.presence_ok(mixed, "all_away")
+    assert logic.presence_ok(mixed, "any_away")
+    assert logic.presence_ok(mixed, "any_home")
+    assert not logic.presence_ok(mixed, "all_home")
+    assert logic.presence_ok(mixed, "always")
+    assert logic.presence_ok([], "all_home")
+    assert not logic.presence_ok(["unknown"], "any_home")
+    assert not logic.presence_ok(["unknown"], "any_away")

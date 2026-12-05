@@ -12,6 +12,7 @@ def default_data() -> dict:
     return {
         "enabled": False,
         "persons": [],
+        "when": {"morning": "all_away", "evening": "all_away"},
         "morning": {d: ["06:00", "08:00"] for d in DAYS},
         "evening": {d: ["17:00", "22:00"] for d in DAYS},
         "covers": {},
@@ -27,6 +28,21 @@ def window(data: dict, part: str, now: datetime) -> list[str] | None:
 def nobody_home(states: list[str | None]) -> bool:
     """True only if every person is known to be away. No persons: always True."""
     return all(s not in (None, "home", "unknown", "unavailable") for s in states)
+
+
+def presence_ok(states: list[str | None], rule: str) -> bool:
+    """May the automation run? An unknown state counts neither as home nor away."""
+    if rule == "always" or not states:
+        return True
+    home = [s == "home" for s in states]
+    away = [s not in (None, "home", "unknown", "unavailable") for s in states]
+    if rule == "any_away":
+        return any(away)
+    if rule == "any_home":
+        return any(home)
+    if rule == "all_home":
+        return all(home)
+    return all(away)
 
 
 def due(data: dict, event: str, now: datetime, sun_up: bool) -> str | None:

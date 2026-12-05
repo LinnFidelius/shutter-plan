@@ -65,8 +65,17 @@ class ShutterPlan:
             state.state if (state := self.hass.states.get(p)) else None
             for p in self.data["persons"]
         ]
-        if not logic.nobody_home(states):
-            return
+        when = self.data.get("when", {})
+        allowed = {
+            part: logic.presence_ok(states, when.get(part, "all_away"))
+            for part in ("morning", "evening")
+        }
+        if action and not allowed[action]:
+            action = None
+        if not allowed["evening"]:
+            timed = []
+        if not allowed["morning"]:
+            opening = []
         if action:
             # Mark first, so a second trigger in the same minute does nothing.
             self.data["done"] = {**self.data["done"], action: now.date().isoformat()}
