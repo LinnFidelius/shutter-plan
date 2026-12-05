@@ -2,7 +2,7 @@
 const SP_DAYS = [['mon','Mo'],['tue','Di'],['wed','Mi'],['thu','Do'],['fri','Fr'],['sat','Sa'],['sun','So']];
 const SP_GROUPS = [['week','Mo bis Fr',['mon','tue','wed','thu','fri']],['end','Sa und So',['sat','sun']]];
 const SP_MODES = [['close','zu'],['midnight','um Mitternacht'],['position','nur bis %'],['manual','nur manuell']];
-const SP_DEFAULTS = { title: 'Rollläden', columns: 3, controls: 'both', buttons: 'all', floors: [], highlight: [], highlight_always: true };
+const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], highlight_always: false };
 const SP_PART = { morning: ['06:00','08:00'], evening: ['17:00','22:00'] };
 const spEsc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -124,7 +124,7 @@ class ShutterPlanCard extends HTMLElement {
     this._sig = this._signature();
     const root = this.shadowRoot, cfg = this._config, d = this._data;
     const dark = this._hass.themes?.darkMode ?? true;
-    const cols = [2, 3, 4].includes(Number(cfg.columns)) ? Number(cfg.columns) : 3;
+    const cols = [2, 3, 4].includes(Number(cfg.columns)) ? Number(cfg.columns) : 4;
     let body = '';
     if (d) {
       const ids = Object.keys(d.covers);
@@ -192,21 +192,21 @@ ha-card.lt{background:linear-gradient(170deg,#e4f1fd,#f6f7fb 45%)}
 button{border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px}
 button:disabled{opacity:.4;cursor:default}
 .head{display:flex;align-items:center;gap:10px}.orb{width:48px;height:48px;border-radius:16px;background:linear-gradient(145deg,#9AC1E455,#5B9BD522);display:flex;align-items:center;justify-content:center}
-.orb .win{width:34px}.ti{flex:1;min-width:0}h1{margin:0;font-size:19px;line-height:1.2;font-weight:700;letter-spacing:-.3px}i{font-style:normal;font-size:12px;color:var(--mut)}
+.orb .win{width:34px}.ti{flex:1;min-width:0}h1{margin:0;font-size:18px;line-height:1.2;font-weight:700;letter-spacing:-.3px}i{font-style:normal;font-size:11px;color:var(--mut)}
 .auto{border-radius:20px;padding:7px 12px;font-size:12px;font-weight:600;background:var(--seg);color:var(--mut)}.auto s{width:7px;height:7px;border-radius:7px;background:currentColor}
 .dk .auto.on{background:#C6E0B42e;color:#C6E0B4}.lt .auto.on{background:#C6E0B4;color:#17301a}.auto:disabled{opacity:1}
-.all,.floor{display:flex;gap:8px;margin-top:12px;align-items:center}.all button{flex:1;height:44px;border-radius:15px;font-size:14px;font-weight:600}
+.all,.floor{display:flex;gap:8px;margin-top:12px;align-items:center}.all button{flex:1;height:44px;border-radius:15px;font-size:13px;font-weight:600}
 .up{background:linear-gradient(135deg,#9AC1E4,#5B9BD5);color:#000;box-shadow:0 6px 16px #5B9BD533}.dn{background:var(--seg);color:var(--ic)}
-.floor span{flex:1;font-size:14px;font-weight:600}.floor button{width:68px;height:40px;border-radius:14px}
+.floor span{flex:1;font-size:13px;font-weight:600}.floor button{width:68px;height:40px;border-radius:14px}
 .fold{width:100%;margin-top:12px;color:var(--mut);font-size:12px;font-weight:600;gap:6px}.fold span{flex:1;height:1px;background:linear-gradient(90deg,transparent,#8888884d,transparent)}
-h2{font-size:14px;margin:12px 4px 7px;font-weight:700}
+h2{font-size:13px;margin:12px 4px 7px;font-weight:700}
 .grid{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin-top:8px}h2+.grid{margin-top:0}
 .tile{position:relative;box-sizing:border-box;width:calc((100% - (var(--cols) - 1) * 7px) / var(--cols));min-width:0;border-radius:18px;padding:6px 5px 5px;text-align:center;background:var(--tile);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px #0000001f}
 .tile.hl{background:linear-gradient(165deg,#5B9BD55c,#5B9BD51a);box-shadow:inset 0 0 0 2px #5B9BD5,0 4px 16px #5B9BD540}
 .pic{width:100%;height:66px}.pic .win{width:50px;height:65px}
-mark{position:absolute;right:5px;top:5px;display:flex;gap:2px;align-items:center;border-radius:8px;padding:1px 5px;font-size:9.5px;font-weight:700;color:#222;box-shadow:0 2px 6px #0003;pointer-events:none}
+mark{position:absolute;right:5px;top:5px;display:flex;gap:2px;align-items:center;border-radius:8px;padding:1px 5px;font-size:9px;font-weight:700;color:#222;box-shadow:0 2px 6px #0003;pointer-events:none}
 mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;padding:2px 3px}
-.nm{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pc{font-size:11px;color:var(--mut);white-space:nowrap}
+.nm{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pc{font-size:10px;color:var(--mut);white-space:nowrap}
 .seg{display:flex;margin-top:5px;background:var(--seg);border-radius:12px;color:var(--ic)}.seg button{flex:1;height:34px;min-width:0}
 .sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 var(--p),var(--seg) var(--p))}
 .sl::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:16px;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
@@ -294,7 +294,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       select('controls', 'Direkt in der Kachel', [['both', 'Knöpfe und Regler'], ['buttons', 'Knöpfe (Regler im Popup)'], ['slider', 'Regler (Knöpfe im Popup)']]) +
       select('buttons', 'Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk']]) +
       (c.buttons === 'floors' ? `<div class="opts">${floors.map((f) => `<label><input type="checkbox" data-floor="${spEsc(f.name)}" ${!c.floors.length || c.floors.includes(f.name) ? 'checked' : ''}> ${spEsc(f.name)}</label>`).join('')}</div>` : '') +
-      `<div class="item"><label><input type="checkbox" data-always ${c.highlight_always ? 'checked' : ''}> Hervorgehobene Fenster auch zugeklappt zeigen</label></div>`;
+      `<div class="item"><label><input type="checkbox" data-always ${c.highlight_always ? 'checked' : ''}> Hervorgehobene Fenster nicht mit einklappen</label></div>`;
   }
 
   _render() {
