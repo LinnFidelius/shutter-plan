@@ -76,7 +76,7 @@ const spSwipe = (input) => {
   input.style.pointerEvents = 'none';
   let start = null;
   box.addEventListener('pointerdown', (e) => {
-    const r = box.getBoundingClientRect(), handle = r.left + (Number(input.value) / 100) * r.width;
+    const r = box.getBoundingClientRect(), flip = input.dir === 'rtl', handle = r.left + ((flip ? 100 - input.value : Number(input.value)) / 100) * r.width;
     start = Math.abs(e.clientX - handle) > 28 ? null : { x: e.clientX, y: e.clientY, v: Number(input.value), on: false };
   });
   box.addEventListener('pointermove', (e) => {
@@ -89,7 +89,7 @@ const spSwipe = (input) => {
       start.x = e.clientX;
       box.setPointerCapture?.(e.pointerId);
     }
-    input.value = Math.round(Math.max(0, Math.min(100, start.v + ((e.clientX - start.x) / box.clientWidth) * 100)));
+    input.value = Math.round(Math.max(0, Math.min(100, start.v + ((input.dir === 'rtl' ? start.x - e.clientX : e.clientX - start.x) / box.clientWidth) * 100)));
     input.dispatchEvent(new Event('input'));
   });
   box.addEventListener('pointerup', () => { if (start?.on) input.dispatchEvent(new Event('change')); start = null; });
@@ -273,7 +273,7 @@ class ShutterPlanCard extends HTMLElement {
     const buttons = `<div class="seg">${[['open_cover','up','hoch'], ['stop_cover','stop','stopp'], ['close_cover','down','runter']].map(([svc, icon, label]) =>
       `<button data-svc="${svc}" data-id="${id}" aria-label="${label}" ${off}>${spIcon(icon, icon === 'stop' ? 16 : 18)}</button>`).join('')}</div>`;
     const canSet = (s?.attributes.supported_features ?? 0) & 4;
-    const slider = canSet ? `<input class="sl" type="range" min="0" max="100" value="${this._pos(id)}" style="--p:${this._pos(id)}%" data-slide="${id}" aria-label="Position" ${off}>` : '';
+    const slider = canSet ? `<input class="sl" dir="rtl" type="range" min="0" max="100" value="${this._pos(id)}" style="--p:${this._pos(id)}%" data-slide="${id}" aria-label="Position" ${off}>` : '';
     return (kind !== 'buttons' ? slider : '') + (kind !== 'slider' ? buttons : '');
   }
 
@@ -302,7 +302,7 @@ class ShutterPlanCard extends HTMLElement {
     const avg = slide.length ? Math.round(slide.reduce((a, id) => a + this._pos(id), 0) / slide.length) : 0;
     const busy = f.ids.some((id) => this._moving(id));
     return `<div class="fb ${busy ? 'busy' : ''}"><h2>${n}</h2>
-      ${slide.length ? `<input class="sl" type="range" min="0" max="100" value="${avg}" style="--p:${avg}%" data-fslide="${n}" aria-label="${n} Position">` : '<span class="gap"></span>'}<div class="seg">
+      ${slide.length ? `<input class="sl" dir="rtl" type="range" min="0" max="100" value="${avg}" style="--p:${avg}%" data-fslide="${n}" aria-label="${n} Position">` : '<span class="gap"></span>'}<div class="seg">
         <button data-move="up" data-floor="${n}" aria-label="${n} hoch">${spIcon('up')}</button>
         <button data-stop="${n}" aria-label="${n} stopp">${spIcon('stop', 16)}</button>
         <button data-move="down" data-floor="${n}" aria-label="${n} runter">${spIcon('down')}</button></div></div>`;
@@ -475,7 +475,7 @@ button:disabled{opacity:.4;cursor:default}
 .fold{width:100%;margin-top:12px;color:var(--mut);font-size:12px;font-weight:600;gap:6px}.fold span{flex:1;height:1px;background:linear-gradient(90deg,transparent,#8888884d,transparent)}
 .fl{margin:12px -7px 0;padding:4px 6px 6px;border-radius:22px;background:#8497B014;box-shadow:inset 0 0 0 1px var(--edge)}
 .fb{display:flex;align-items:center;gap:8px;padding:0 2px 4px 8px}.fb.busy h2{color:#5B9BD5}
-h2{font-size:12px;margin:0;font-weight:700;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:96px;flex:none;background:none;color:var(--mut)}.fb .seg button{height:30px}.fb .sl{flex:1;min-width:40px;height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#8888884d var(--p),#5B9BD5 var(--p))}
+h2{font-size:12px;margin:0;font-weight:700;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:96px;flex:none;background:none;color:var(--mut)}.fb .seg button{height:30px}.fb .sl{flex:1;min-width:40px;height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),#8888884d calc(100% - var(--p)))}
 .grid{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin-top:8px}.fb+.grid{margin-top:0}
 .tile{position:relative;box-sizing:border-box;width:calc((100% - (var(--cols) - 1) * 7px) / var(--cols));min-width:0;border-radius:18px;padding:6px 5px 5px;text-align:center;background:var(--tile);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px #0000001f}
 .tile.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) 22%,transparent),color-mix(in srgb,var(--hl) 5%,transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hl) 75%,transparent)}
@@ -492,7 +492,7 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .vs i{position:absolute;left:0;right:0;top:0;height:calc(100% - var(--v));border-radius:8px;background:#5B9BD5}.vs b{position:absolute;left:50%;bottom:var(--v);width:20px;height:20px;margin:0 0 -10px -10px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008;touch-action:none;cursor:grab}.vs.on b{box-shadow:0 0 0 5px #5B9BD580}
 .tight .grid{gap:4px}.tight .tile{padding-left:2px;padding-right:2px;min-width:0}.tight .tile .seg{flex-direction:column;display:flex}.tight .nm,.tight .pc{font-size:10px}.tight .tile mark{font-size:8px;padding:1px 3px}
 .swipe{display:block;touch-action:pan-y;cursor:pointer}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
-.sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,var(--seg) var(--p),#5B9BD5 var(--p))}
+.sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),var(--seg) calc(100% - var(--p)))}
 .sl::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:16px;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
 .sl::-moz-range-thumb{width:8px;height:16px;border:0;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
 .veil{position:fixed;inset:0;z-index:10;background:#0009;display:flex;align-items:center;justify-content:center;color:var(--fg)}
@@ -630,10 +630,10 @@ class ShutterPlanCardEditor extends HTMLElement {
         <button class="main" data-sel="${id}" aria-expanded="${open}">${spWindow(60, spType(this._config, id, name))}<span><strong>${spEsc(name)}</strong><small>${this._summary(c)}</small></span>${spIcon(open ? 'up' : 'down', 18)}</button></div>
       ${open ? `<div class="body"><em>Morgens</em>${this._chips(`data-morning="${id}"`, spMorning(c), [['auto', 'Auto'], ['time', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
         ${spMorning(c) === 'time' ? this._clock(`m|${id}`, c.morning_time || '07:00', 'Öffnet um') : ''}
-        ${spMorning(c) === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.morning_position ?? 50}" class="pos" style="--p:${c.morning_position ?? 50}%" data-mpos="${id}"><output>${c.morning_position ?? 50} %</output></div>` : ''}
+        ${spMorning(c) === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.morning_position ?? 50}" class="pos" dir="rtl" style="--p:${c.morning_position ?? 50}%" data-mpos="${id}"><output>${c.morning_position ?? 50} %</output></div>` : ''}
         <em>Abends</em>${this._chips(`data-mode="${id}"`, c.evening, [['close', 'Auto'], ['midnight', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
         ${c.evening === 'midnight' ? this._clock(`e|${id}`, c.time || '00:00', 'Schließt um') : ''}
-        ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" style="--p:${c.position ?? 20}%" data-pos="${id}"><output>${c.position ?? 20} %</output></div>` : ''}
+        ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" dir="rtl" style="--p:${c.position ?? 20}%" data-pos="${id}"><output>${c.position ?? 20} %</output></div>` : ''}
         ${this._floorChips(id)}
         ${this._switch(`data-skip="${id}"`, c.skip_all, 'Bei Alle- und Etagentasten auslassen')}
         ${this._switch(`data-hl="${id}"`, hl, 'Auf der Karte hervorheben')}
@@ -853,7 +853,7 @@ h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-tex
 .body{padding:0 12px 12px}em{display:block;font-style:normal;font-size:12px;color:var(--secondary-text-color);margin:10px 0 4px}
 .chips{display:flex;gap:4px}.chips button{flex:1;padding:8px 2px;font-size:13px}.chips.wrap{flex-wrap:wrap}.chips.wrap button{flex:none;padding:8px 12px}
 .range{display:flex;align-items:center;gap:10px;margin-top:8px}.range input{flex:1;accent-color:#5B9BD5}
-.range input.pos{-webkit-appearance:none;appearance:none;height:14px;border-radius:7px;background:linear-gradient(90deg,#8888884d var(--p),#5B9BD5 var(--p))}.pos::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:22px;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}.pos::-moz-range-thumb{width:10px;height:22px;border:0;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}output{width:48px;text-align:right}
+.range input.pos{-webkit-appearance:none;appearance:none;height:14px;border-radius:7px;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),#8888884d calc(100% - var(--p)))}.pos::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:22px;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}.pos::-moz-range-thumb{width:10px;height:22px;border:0;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}output{width:48px;text-align:right}
 .sw{display:flex;align-items:center;gap:10px;padding:10px 0 2px;cursor:pointer}.sw span{flex:1}.sw input{position:absolute;opacity:0;width:0;height:0}
 .sw b{width:38px;height:22px;border-radius:22px;background:#80808066;position:relative;flex:none}.sw b::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:16px;background:#fff;transition:left .15s}
 .sw input:checked+b{background:#5B9BD5}.sw input:checked+b::after{left:19px}.sw input:focus-visible+b{outline:2px solid #5B9BD5;outline-offset:2px}
