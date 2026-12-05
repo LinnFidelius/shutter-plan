@@ -57,7 +57,8 @@ class ShutterPlan:
         if sun is None:
             return
         action = logic.due(self.data, event, now, sun.state == "above_horizon")
-        if action is None:
+        timed = logic.timed(self.data, now) if event == "tick" else []
+        if action is None and not timed:
             return
         states = [
             state.state if (state := self.hass.states.get(p)) else None
@@ -65,11 +66,13 @@ class ShutterPlan:
         ]
         if not logic.nobody_home(states):
             return
-        if action != "midnight":
+        if action:
             # Mark first, so a second trigger in the same minute does nothing.
             self.data["done"] = {**self.data["done"], action: now.date().isoformat()}
             await self.store.async_save(self.data)
-        await self.async_move(action)
+            await self.async_move(action)
+        if timed:
+            await self.async_move("timed", timed)
 
     async def async_move(self, action: str, only: list[str] | None = None) -> None:
         covers = self.data["covers"]

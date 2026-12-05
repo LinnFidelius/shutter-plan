@@ -31,7 +31,10 @@ def test_windows():
     assert logic.due(d, "tick", MON(8, 0), False) == "morning"
     assert logic.due(d, "sunset", MON(17, 30), False) == "evening"
     assert logic.due(d, "tick", MON(22, 0), True) == "evening"
-    assert logic.due(d, "tick", MON(0, 0), False) == "midnight"
+    d["covers"] = {"cover.a": {"evening": "midnight"}, "cover.b": {"evening": "midnight", "time": "21:15"}}
+    assert logic.timed(d, MON(0, 0)) == ["cover.a"]
+    assert logic.timed(d, MON(21, 15)) == ["cover.b"]
+    assert logic.timed(d, MON(21, 16)) == []
     d["done"]["morning"] = "2026-12-07"
     assert logic.due(d, "tick", MON(8, 0), False) is None
 
@@ -41,7 +44,7 @@ def test_presence_and_plan():
     assert not logic.nobody_home(["not_home", "home"])
     assert not logic.nobody_home(["unknown"])
     assert logic.plan(COVERS, "evening") == {"open": [], "close": ["cover.normal"], "position": {"cover.bed": 18}}
-    assert logic.plan(COVERS, "midnight")["close"] == ["cover.deko"]
+    assert logic.plan(COVERS, "timed")["close"] == ["cover.deko"]
     assert len(logic.plan(COVERS, "morning")["open"]) == 4
 
 

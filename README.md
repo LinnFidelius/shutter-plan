@@ -4,7 +4,7 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 
 ## Funktionen
 - Zeitfenster morgens und abends je Wochentag
-- Je Fenster: morgens öffnen; abends zu, um Mitternacht, bis zu einer Position oder nur manuell
+- Je Fenster: morgens öffnen; abends zu, zu einer frei wählbaren Uhrzeit, bis zu einer Position oder nur manuell
 - Automatik nur, wenn alle gewählten Personen abwesend sind
 - Je Fenster Knöpfe und Positionsregler, nach Stockwerken, 2 bis 4 je Zeile, einzelne hervorhebbar
 - Alle Einstellungen im Karteneditor; nicht erkannte Fenster manuell hinzufügbar

@@ -30,15 +30,12 @@ def nobody_home(states: list[str | None]) -> bool:
 
 
 def due(data: dict, event: str, now: datetime, sun_up: bool) -> str | None:
-    """Return 'morning', 'evening', 'midnight' or None.
+    """Return 'morning', 'evening' or None.
 
     event is 'tick' (full minute), 'sunrise' or 'sunset'.
     """
     hhmm = now.strftime("%H:%M")
     today = now.date().isoformat()
-    if event == "tick" and hhmm == "00:00":
-        yesterday = now - timedelta(days=1)
-        return "midnight" if window(data, "evening", yesterday) else None
     for part, sun_event, sun_ok in (
         ("morning", "sunrise", sun_up),
         ("evening", "sunset", not sun_up),
@@ -54,8 +51,24 @@ def due(data: dict, event: str, now: datetime, sun_up: bool) -> str | None:
     return None
 
 
+def timed(data: dict, now: datetime) -> list[str]:
+    """Covers with an own closing time that is due at this minute.
+
+    A time before noon belongs to the evening of the day before.
+    """
+    hhmm = now.strftime("%H:%M")
+    day = now - timedelta(days=1) if hhmm < "12:00" else now
+    if not window(data, "evening", day):
+        return []
+    return [
+        entity_id
+        for entity_id, cfg in data["covers"].items()
+        if cfg.get("evening") == "midnight" and cfg.get("time", "00:00") == hhmm
+    ]
+
+
 def plan(covers: dict, action: str) -> dict:
-    """Which covers to move. action: 'morning', 'evening', 'midnight', 'up', 'down'.
+    """Which covers to move. action: 'morning', 'evening', 'timed', 'up', 'down'.
 
     'up'/'down' are the manual all-buttons of the card.
     """
@@ -67,7 +80,7 @@ def plan(covers: dict, action: str) -> dict:
         if action in ("morning", "up"):
             if cfg.get("open"):
                 result["open"].append(entity_id)
-        elif action == "midnight":
+        elif action == "timed":
             if mode == "midnight":
                 result["close"].append(entity_id)
         elif mode == "close":

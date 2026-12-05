@@ -1,7 +1,7 @@
 /* Shutter Plan card. German UI. */
 const SP_DAYS = [['mon','Mo'],['tue','Di'],['wed','Mi'],['thu','Do'],['fri','Fr'],['sat','Sa'],['sun','So']];
 const SP_GROUPS = [['week','Mo bis Fr',['mon','tue','wed','thu','fri']],['end','Sa und So',['sat','sun']]];
-const SP_MODES = [['close','zu'],['midnight','um Mitternacht'],['position','nur bis %'],['manual','nur manuell']];
+const SP_MODES = [['close','zu'],['midnight','zur Uhrzeit'],['position','nur bis %'],['manual','nur manuell']];
 const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, highlight_always: false };
 const SP_PART = { morning: ['06:00','08:00'], evening: ['17:00','22:00'] };
 const spEsc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -29,6 +29,17 @@ const spSort = (ids, order = []) => {
   return [...ids].sort((a, b) => rank(a) - rank(b));
 };
 const spShort = (name) => name.replace(/^(Rollo|Rollladen)\s+/i, '');
+
+/* Set one end of a time window; if it passes the other end, that one moves one hour away. */
+const spWindowFix = (old, i, value) => {
+  const min = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const txt = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  if (!value) return [...old];
+  const w = [...old];
+  w[i] = txt(Math.max(i ? 2 : 1, Math.min(i ? 1439 : 1438, min(value))));
+  if (min(w[0]) >= min(w[1])) w[1 - i] = txt(i ? Math.max(1, min(w[1]) - 60) : Math.min(1439, min(w[0]) + 60));
+  return w;
+};
 
 /* Isometric window; the shutter follows the position (100 = open). */
 function spWindow(pos, door) {
@@ -141,7 +152,7 @@ class ShutterPlanCard extends HTMLElement {
     const name = spName(this._hass, id);
     const pct = s?.attributes.current_position;
     const text = !s || s.state === 'unavailable' ? 'nicht erreichbar' : pct != null ? `${pct} %` : s.state === 'closed' ? 'zu' : 'offen';
-    const mark = c.evening === 'midnight' ? `<mark class="m">${spIcon('moon', 9)}00:00</mark>`
+    const mark = c.evening === 'midnight' ? `<mark class="m">${spIcon('moon', 9)}${c.time || '00:00'}</mark>`
       : c.evening === 'position' ? `<mark class="p">${c.position} %</mark>`
       : c.evening === 'manual' ? `<mark class="h" title="nur manuell">${spIcon('hand', 12)}</mark>` : '';
     const move = this._moving(id);
@@ -159,7 +170,7 @@ class ShutterPlanCard extends HTMLElement {
     const n = spEsc(f.name), slide = this._slidable(f.ids);
     const avg = slide.length ? Math.round(slide.reduce((a, id) => a + this._pos(id), 0) / slide.length) : 0;
     const busy = f.ids.some((id) => this._moving(id));
-    return `<div class="fb ${busy ? 'mv' : ''}"><h2>${n}</h2>
+    return `<div class="fb ${busy ? 'busy' : ''}"><h2>${n}</h2>
       ${slide.length ? `<input class="sl" type="range" min="0" max="100" value="${avg}" style="--p:${avg}%" data-fslide="${n}" aria-label="${n} Position">` : '<span class="gap"></span>'}<div class="seg">
         <button data-move="up" data-floor="${n}" aria-label="${n} hoch">${spIcon('up')}</button>
         <button data-stop="${n}" aria-label="${n} stopp">${spIcon('stop', 16)}</button>
@@ -191,7 +202,7 @@ class ShutterPlanCard extends HTMLElement {
           <button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin ? '' : 'disabled'}><s></s>Automatik${d.enabled ? '' : ' aus'}</button></div>` +
         (ids.length ? (this._open && cfg.buttons === 'floors' ? '' : top) + (pinned.length ? this._grid(spSort(pinned, cfg.order)) : '') +
           `<button class="fold" data-fold aria-expanded="${this._open}"><span></span>Einzelne Fenster ${spIcon(this._open ? 'up' : 'down', 16)}<span></span></button>` +
-          (this._open ? floors.map((f) => this._floorBar(f) + this._grid(f.ids)).join('') : '')
+          (this._open ? floors.map((f) => `<section class="fl">${this._floorBar(f)}${this._grid(f.ids)}</section>`).join('') : '')
           : '<p class="empty">Noch keine Fenster. Karte bearbeiten und unter "Fenster" auswählen.</p>');
       this._floors = floors;
     }
@@ -199,7 +210,7 @@ class ShutterPlanCard extends HTMLElement {
     if (this._popup && d?.covers[this._popup]) {
       const id = this._popup;
       popup = `<div class="veil" data-close><div class="pop"><div class="ph"><b>${spEsc(spName(this._hass, id))}</b><button class="x" data-x aria-label="schließen">&times;</button></div>
-        <div class="big">${spWindow(this._pos(id))}</div><div class="pc">${this._pos(id)} %</div>${this._controls(id, cfg.controls === 'slider' ? 'buttons' : 'slider')}</div></div>`;
+        <div class="big">${spWindow(this._pos(id))}</div><div class="pc">${this._pos(id)} %</div>${this._controls(id, 'both')}</div></div>`;
     }
     root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}" style="--cols:${cols}">
       ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}</ha-card>${popup ? `<div class="${dark ? 'dk' : 'lt'}">${popup}</div>` : ''}`;
@@ -244,9 +255,7 @@ class ShutterPlanCard extends HTMLElement {
     all('[data-slide]', 'input', (el) => { this._dragging = true; el.style.setProperty('--p', `${el.value}%`); });
     all('[data-slide]', 'change', (el) => { this._dragging = false; this._hass.callService('cover', 'set_cover_position', { entity_id: el.dataset.slide, position: Number(el.value) }); });
     all('[data-pic]', 'click', (el) => {
-      if (this._config.controls === 'both') {
-        this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId: el.dataset.pic }, bubbles: true, composed: true }));
-      } else { this._popup = el.dataset.pic; this._render(); }
+      this._popup = el.dataset.pic; this._render();
     });
     all('[data-x]', 'click', () => { this._popup = null; this._render(); });
     all('[data-close]', 'click', (el, e) => { if (e.target === el) { this._popup = null; this._render(); } });
@@ -269,8 +278,9 @@ button:disabled{opacity:.4;cursor:default}
 .up{background:linear-gradient(135deg,#9AC1E4,#5B9BD5);color:#000;box-shadow:0 6px 16px #5B9BD533}.dn{background:var(--seg);color:var(--ic)}
 .floor span{flex:1;font-size:13px;font-weight:600}.floor button{width:68px;height:40px;border-radius:14px}
 .fold{width:100%;margin-top:12px;color:var(--mut);font-size:12px;font-weight:600;gap:6px}.fold span{flex:1;height:1px;background:linear-gradient(90deg,transparent,#8888884d,transparent)}
-.fb{display:flex;align-items:center;gap:8px;margin:12px 0 8px;padding:5px 5px 5px 10px;border-radius:16px;background:var(--seg)}
-h2{font-size:12px;margin:0;font-weight:700;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:114px;flex:none}.fb .sl{flex:1;min-width:40px;margin:0;background:linear-gradient(90deg,#5B9BD5 var(--p),#8888884d var(--p))}
+.fl{margin:12px -7px 0;padding:4px 6px 6px;border-radius:22px;background:#8497B014;box-shadow:inset 0 0 0 1px var(--edge)}
+.fb{display:flex;align-items:center;gap:8px;padding:0 2px 4px 8px}.fb.busy h2{color:#5B9BD5}
+h2{font-size:12px;margin:0;font-weight:700;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:96px;flex:none;background:none;color:var(--mut)}.fb .seg button{height:30px}.fb .sl{flex:1;min-width:40px;height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 var(--p),#8888884d var(--p))}
 .grid{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin-top:8px}.fb+.grid{margin-top:0}
 .tile{position:relative;box-sizing:border-box;width:calc((100% - (var(--cols) - 1) * 7px) / var(--cols));min-width:0;border-radius:18px;padding:6px 5px 5px;text-align:center;background:var(--tile);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px #0000001f}
 .tile.hl{background:linear-gradient(165deg,#5B9BD55c,#5B9BD51a);box-shadow:inset 0 0 0 2px #5B9BD5,0 4px 16px #5B9BD540}
@@ -283,10 +293,10 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .sl::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:16px;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
 .sl::-moz-range-thumb{width:8px;height:16px;border:0;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
 .veil{position:fixed;inset:0;z-index:10;background:#0009;display:flex;align-items:center;justify-content:center;color:var(--fg)}
-.pop{width:min(300px,86vw);border-radius:26px;padding:16px;background:var(--bg);text-align:center}.ph{display:flex;justify-content:space-between;align-items:center}.x{font-size:26px;width:32px}
-.big .win{width:140px;height:182px}.pop .sl{height:28px;border-radius:14px;margin-top:14px}.pop .sl::-webkit-slider-thumb{height:28px;width:12px}.pop .seg{margin-top:14px}.pop .seg button{height:48px}
+.pop{width:min(230px,72vw);border-radius:22px;padding:12px;box-shadow:0 14px 40px #000a;background:var(--bg);text-align:center}.ph{display:flex;justify-content:space-between;align-items:center}.x{font-size:26px;width:32px}
+.big .win{width:84px;height:109px}.pop .sl{height:22px;border-radius:11px;margin-top:10px}.pop .sl::-webkit-slider-thumb{height:22px;width:10px}.pop .seg{margin-top:10px}.pop .seg button{height:40px}
 .go{color:#5B9BD5;font-weight:700}button:active:not(:disabled){transform:scale(.94);filter:brightness(1.25)}
-.tile.mv,.fb.mv{animation:sp-pulse 1.2s ease-in-out infinite}@keyframes sp-pulse{0%,100%{box-shadow:0 0 0 1px #5B9BD566}50%{box-shadow:0 0 0 3px #5B9BD5}}
+.tile.mv{animation:sp-pulse 1.2s ease-in-out infinite}@keyframes sp-pulse{0%,100%{box-shadow:0 0 0 1px #5B9BD566}50%{box-shadow:0 0 0 3px #5B9BD5}}
 .empty,.err{font-size:13px;color:var(--mut)}.err{color:var(--error-color,#c00)}
 `;
 
@@ -333,7 +343,7 @@ class ShutterPlanCardEditor extends HTMLElement {
   }
   _switch(attr, on, label) { return `<label class="sw"><span>${label}</span><input type="checkbox" ${attr} ${on ? 'checked' : ''}><b></b></label>`; }
   _summary(c) {
-    const evening = { close: 'zu', midnight: 'um 00:00 zu', position: `bis ${c.position ?? 20} %`, manual: 'nur manuell' }[c.evening];
+    const evening = { close: 'zu', midnight: `um ${c.time || '00:00'} zu`, position: `bis ${c.position ?? 20} %`, manual: 'nur manuell' }[c.evening];
     return `morgens ${c.open ? 'auf' : 'nichts'} · abends ${evening}`;
   }
 
@@ -351,7 +361,8 @@ class ShutterPlanCardEditor extends HTMLElement {
         <button class="grip" data-grip="${id}" aria-label="${spEsc(name)} verschieben">&#8801;</button>
         <button class="main" data-sel="${id}" aria-expanded="${open}">${spWindow(c.open ? 70 : 20, /tür|door/i.test(name))}<span><strong>${spEsc(name)}</strong><small>${this._summary(c)}</small></span>${spIcon(open ? 'up' : 'down', 18)}</button></div>
       ${open ? `<div class="body"><em>Morgens</em>${this._chips(`data-open="${id}"`, c.open, [[true, 'Öffnen'], [false, 'Nichts tun']])}
-        <em>Abends</em>${this._chips(`data-mode="${id}"`, c.evening, [['close', 'Zu'], ['midnight', 'Um 00:00'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
+        <em>Abends</em>${this._chips(`data-mode="${id}"`, c.evening, [['close', 'Zu'], ['midnight', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
+        ${c.evening === 'midnight' ? `<em>Schließt um</em><input type="time" data-ctime="${id}" value="${c.time || '00:00'}">` : ''}
         ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" data-pos="${id}"><output>${c.position ?? 20} %</output></div>` : ''}
         ${this._floorChips(id)}
         ${this._switch(`data-skip="${id}"`, c.skip_all, 'Bei Alle- und Etagentasten auslassen')}
@@ -387,7 +398,7 @@ class ShutterPlanCardEditor extends HTMLElement {
 
   _persons() {
     const list = Object.keys(this._hass.states).filter((id) => id.startsWith('person.'));
-    return '<p>Die Automatik fährt nur, wenn alle eingeschalteten Personen abwesend sind. Ist niemand eingeschaltet, fährt sie immer.</p>' +
+    return '<p>Die Automatik fährt nur, wenn alle ausgewählten Personen abwesend sind. Ist niemand ausgewählt, fährt sie immer.</p>' +
       `<div class="card pad">${list.map((id) => this._switch(`data-person="${id}"`, this._data.persons.includes(id), spEsc(spName(this._hass, id)))).join('')}</div>`;
   }
 
@@ -405,7 +416,7 @@ class ShutterPlanCardEditor extends HTMLElement {
 
   _render() {
     const d = this._data;
-    const tabs = [['covers', 'Fenster'], ['times', 'Zeiten'], ['persons', 'Anwesenheit'], ['view', 'Anzeige']];
+    const tabs = [['covers', 'Fenster'], ['times', 'Zeiten'], ['persons', 'Abwesenheit'], ['view', 'Anzeige']];
     const body = d ? { covers: () => this._covers(), times: () => this._times(), persons: () => this._persons(), view: () => this._view() }[this._tab]() : '';
     this.shadowRoot.innerHTML = `<style>${SP_EDIT_CSS}</style><div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${this._tab === k ? 'sel' : ''}">${t}</button>`).join('')}</div>
     ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}
@@ -471,6 +482,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-remove]', 'click', (el) => { const c = covers(); delete c[el.dataset.remove]; this._save({ covers: c }); });
     q('[data-open]', 'click', (el) => cover(el.dataset.open, { open: el.dataset.v === 'true' }));
     q('[data-mode]', 'click', (el) => cover(el.dataset.mode, { evening: el.dataset.v }));
+    q('[data-ctime]', 'change', (el) => el.value && cover(el.dataset.ctime, { time: el.value.slice(0, 5) }));
     q('[data-pos]', 'input', (el) => { el.nextElementSibling.textContent = `${el.value} %`; });
     q('[data-pos]', 'change', (el) => cover(el.dataset.pos, { position: Number(el.value) }));
     q('[data-skip]', 'change', (el) => cover(el.dataset.skip, { skip_all: el.checked }));
@@ -483,7 +495,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-person]', 'change', (el) => this._save({ persons: el.checked ? [...d.persons, el.dataset.person] : d.persons.filter((p) => p !== el.dataset.person) }));
     const week = (part, days, value) => { const w = { ...d[part] }; days.split(',').forEach((k) => { w[k] = value(w[k]); }); this._save({ [part]: w }); };
     q('[data-on]', 'change', (el) => week(el.dataset.on, el.dataset.days, () => (el.checked ? [...SP_PART[el.dataset.on]] : null)));
-    q('[data-time]', 'change', (el) => week(el.dataset.time, el.dataset.days, (old) => { const v = [...(old || SP_PART[el.dataset.time])]; v[Number(el.dataset.i)] = el.value; return v; }));
+    q('[data-time]', 'change', (el) => week(el.dataset.time, el.dataset.days, (old) => spWindowFix(old || SP_PART[el.dataset.time], Number(el.dataset.i), el.value.slice(0, 5))));
     q('[data-split]', 'click', (el) => { const k = '_split_' + el.dataset.split; this[k] = !this[k]; this._render(); });
     q('[data-title]', 'change', (el) => this._set('title', el.value));
     q('[data-cfg]', 'click', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.dataset.v) : el.dataset.v));

@@ -36,6 +36,7 @@ COVER = vol.Schema(
         vol.Required("evening"): vol.In(MODES),
         vol.Optional("position", default=20): vol.All(int, vol.Range(0, 100)),
         vol.Optional("skip_all", default=False): bool,
+        vol.Optional("time", default="00:00"): vol.All(str, vol.Match(r"^([01]\d|2[0-3]):[0-5]\d$")),
     }
 )
 
