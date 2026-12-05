@@ -325,9 +325,7 @@ class ShutterPlanCard extends HTMLElement {
       const hidden = spHidden(cfg, floors.map((f) => f.name));
       const selected = floors.filter((f) => !hidden.includes(f.name));
       const top = cfg.buttons === 'floors'
-        ? selected.map((f) => `<div class="floor"><span>${spEsc(f.name)}</span>
-            <button class="up" data-move="up" data-floor="${spEsc(f.name)}" aria-label="${spEsc(f.name)} hoch">${spIcon('up')}</button>
-            <button class="dn" data-move="down" data-floor="${spEsc(f.name)}" aria-label="${spEsc(f.name)} runter">${spIcon('down')}</button></div>`).join('')
+        ? (selected.length ? `<div class="stack">${selected.map((f) => this._floorBar(f)).join('')}</div>` : '')
         : `<div class="all"><button class="up" data-move="up">${spIcon('up')} Alle hoch</button><button class="dn" data-move="down">${spIcon('down')} Alle runter</button></div>`;
       const gathered = cfg.floor_place === 'top';
       const bars = gathered && (cfg.floor_show === 'both' || (cfg.floor_show === 'open') === !!this._open)
