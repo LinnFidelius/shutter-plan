@@ -359,19 +359,21 @@ class ShutterPlanCard extends HTMLElement {
     if (this._guarded) return;
     this._guarded = true;
     const hit = (e) => e.target.closest?.(SP_GUARDED);
+    const key = (btn) => JSON.stringify(btn.dataset);
+    const armed = (btn) => this._armed?.key === key(btn) && Date.now() < this._armed.until;
+    let timer = null, held = null, fired = false;
     root.addEventListener('click', (e) => {
       const btn = hit(e), mode = this._config.safety;
       if (!btn || mode === 'off' || btn._go || e.detail === 0) return;
-      if (mode === 'double') {
-        const key = JSON.stringify(btn.dataset);
-        if (this._armed?.key === key && Date.now() < this._armed.until) { this._armed = null; return; }
-        this._armed = { key, until: Date.now() + 2500 };
+      /* The click that follows a completed hold counts for nothing. */
+      if (!fired && mode !== 'hold') {
+        if ((mode === 'double' || mode === 'either') && armed(btn)) { this._armed = null; return; }
+        this._armed = { key: key(btn), until: Date.now() + 2500 };
         btn.classList.add('armed');
         setTimeout(() => btn.classList.remove('armed'), 2500);
       }
       e.stopPropagation();
     }, true);
-    let timer = null, held = null;
     const release = () => {
       if (!held) return;
       clearTimeout(timer);
@@ -380,16 +382,26 @@ class ShutterPlanCard extends HTMLElement {
       this._dragging = false;
     };
     root.addEventListener('pointerdown', (e) => {
-      const btn = hit(e);
-      if (!btn || btn.disabled || this._config.safety !== 'hold') return;
+      fired = false;
+      const btn = hit(e), mode = this._config.safety;
+      /* "both": the first tap arms the button, only then holding moves it. */
+      if (!btn || btn.disabled || !(mode === 'hold' || mode === 'either' || (mode === 'both' && armed(btn)))) return;
       held = btn;
       this._dragging = true;
       btn.classList.add('holding');
-      timer = setTimeout(() => { release(); btn._go = true; btn.click(); btn._go = false; }, 600);
+      timer = setTimeout(() => {
+        release();
+        fired = true;
+        this._armed = null;
+        btn.classList.remove('armed');
+        btn._go = true;
+        btn.click();
+        btn._go = false;
+      }, 600);
     });
     ['pointerup', 'pointercancel'].forEach((type) => root.addEventListener(type, release));
     root.addEventListener('pointerout', (e) => { if (held && !held.contains(e.relatedTarget)) release(); });
-    root.addEventListener('contextmenu', (e) => { if (hit(e) && this._config.safety === 'hold') e.preventDefault(); });
+    root.addEventListener('contextmenu', (e) => { if (hit(e) && this._config.safety !== 'off') e.preventDefault(); });
   }
 
   _bind() {
@@ -463,7 +475,7 @@ button:disabled{opacity:.4;cursor:default}
 .fold{width:100%;margin-top:12px;color:var(--mut);font-size:12px;font-weight:600;gap:6px}.fold span{flex:1;height:1px;background:linear-gradient(90deg,transparent,#8888884d,transparent)}
 .fl{margin:12px -7px 0;padding:4px 6px 6px;border-radius:22px;background:#8497B014;box-shadow:inset 0 0 0 1px var(--edge)}
 .fb{display:flex;align-items:center;gap:8px;padding:0 2px 4px 8px}.fb.busy h2{color:#5B9BD5}
-h2{font-size:12px;margin:0;font-weight:700;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:96px;flex:none;background:none;color:var(--mut)}.fb .seg button{height:30px}.fb .sl{flex:1;min-width:40px;height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 var(--p),#8888884d var(--p))}
+h2{font-size:12px;margin:0;font-weight:700;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:96px;flex:none;background:none;color:var(--mut)}.fb .seg button{height:30px}.fb .sl{flex:1;min-width:40px;height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#8888884d var(--p),#5B9BD5 var(--p))}
 .grid{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin-top:8px}.fb+.grid{margin-top:0}
 .tile{position:relative;box-sizing:border-box;width:calc((100% - (var(--cols) - 1) * 7px) / var(--cols));min-width:0;border-radius:18px;padding:6px 5px 5px;text-align:center;background:var(--tile);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px #0000001f}
 .tile.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) 22%,transparent),color-mix(in srgb,var(--hl) 5%,transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hl) 75%,transparent)}
@@ -477,10 +489,10 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .seg{display:flex;margin-top:5px;background:var(--seg);border-radius:12px;color:var(--ic)}.seg button{flex:1;height:34px;min-width:0}
 .ctl{display:contents}.tight .ctl{display:flex;gap:2px;align-items:stretch;justify-content:center;width:100%;margin-top:4px}.tight .ctl .seg{flex:1;min-width:0;margin:0}
 .vs input{display:none!important}.vs{user-select:none;-webkit-user-select:none;position:relative;flex:1;min-width:0;min-height:96px;touch-action:pan-y}.vs .tr{position:absolute;top:11px;bottom:11px;left:50%;width:8px;margin-left:-4px;border-radius:8px;background:var(--seg)}
-.vs i{position:absolute;left:0;right:0;bottom:0;height:var(--v);border-radius:8px;background:#5B9BD5}.vs b{position:absolute;left:50%;bottom:var(--v);width:20px;height:20px;margin:0 0 -10px -10px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008;touch-action:none;cursor:grab}.vs.on b{box-shadow:0 0 0 5px #5B9BD580}
+.vs i{position:absolute;left:0;right:0;top:0;height:calc(100% - var(--v));border-radius:8px;background:#5B9BD5}.vs b{position:absolute;left:50%;bottom:var(--v);width:20px;height:20px;margin:0 0 -10px -10px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008;touch-action:none;cursor:grab}.vs.on b{box-shadow:0 0 0 5px #5B9BD580}
 .tight .grid{gap:4px}.tight .tile{padding-left:2px;padding-right:2px;min-width:0}.tight .tile .seg{flex-direction:column;display:flex}.tight .nm,.tight .pc{font-size:10px}.tight .tile mark{font-size:8px;padding:1px 3px}
 .swipe{display:block;touch-action:pan-y;cursor:pointer}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
-.sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 var(--p),var(--seg) var(--p))}
+.sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,var(--seg) var(--p),#5B9BD5 var(--p))}
 .sl::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:16px;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
 .sl::-moz-range-thumb{width:8px;height:16px;border:0;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
 .veil{position:fixed;inset:0;z-index:10;background:#0009;display:flex;align-items:center;justify-content:center;color:var(--fg)}
@@ -618,10 +630,10 @@ class ShutterPlanCardEditor extends HTMLElement {
         <button class="main" data-sel="${id}" aria-expanded="${open}">${spWindow(60, spType(this._config, id, name))}<span><strong>${spEsc(name)}</strong><small>${this._summary(c)}</small></span>${spIcon(open ? 'up' : 'down', 18)}</button></div>
       ${open ? `<div class="body"><em>Morgens</em>${this._chips(`data-morning="${id}"`, spMorning(c), [['auto', 'Auto'], ['time', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
         ${spMorning(c) === 'time' ? this._clock(`m|${id}`, c.morning_time || '07:00', 'Öffnet um') : ''}
-        ${spMorning(c) === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.morning_position ?? 50}" data-mpos="${id}"><output>${c.morning_position ?? 50} %</output></div>` : ''}
+        ${spMorning(c) === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.morning_position ?? 50}" class="pos" style="--p:${c.morning_position ?? 50}%" data-mpos="${id}"><output>${c.morning_position ?? 50} %</output></div>` : ''}
         <em>Abends</em>${this._chips(`data-mode="${id}"`, c.evening, [['close', 'Auto'], ['midnight', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
         ${c.evening === 'midnight' ? this._clock(`e|${id}`, c.time || '00:00', 'Schließt um') : ''}
-        ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" data-pos="${id}"><output>${c.position ?? 20} %</output></div>` : ''}
+        ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" style="--p:${c.position ?? 20}%" data-pos="${id}"><output>${c.position ?? 20} %</output></div>` : ''}
         ${this._floorChips(id)}
         ${this._switch(`data-skip="${id}"`, c.skip_all, 'Bei Alle- und Etagentasten auslassen')}
         ${this._switch(`data-hl="${id}"`, hl, 'Auf der Karte hervorheben')}
@@ -688,8 +700,8 @@ class ShutterPlanCardEditor extends HTMLElement {
       (c.floor_place === 'top' ? pick('floor_show', 'Oben sichtbar, wenn die Karte', [['closed', 'zu ist'], ['open', 'offen ist'], ['both', 'immer']]) : '') +
       (c.buttons === 'floors' || c.floor_place === 'top' ? '<em>Angezeigte Stockwerke</em>' : '') +
       (c.buttons === 'floors' || c.floor_place === 'top' ? floors.map((f) => this._switch(`data-floor="${spEsc(f.name)}"`, !spHidden(c, floors.map((x) => x.name)).includes(f.name), spEsc(f.name))).join('') : '') +
-      pick('safety', `Schutz vor versehentlichem Antippen <button class="info" data-info aria-label="Erklärung" aria-expanded="${!!this._info}">i</button>`, [['off', 'Aus'], ['hold', 'Gedrückt halten'], ['double', 'Zweimal tippen']]) +
-      (this._info ? '<p class="help">Gilt für alle Tasten, die einen Rollladen fahren. Stopp reagiert immer sofort.<br><b>Aus:</b> ein Tippen fährt.<br><b>Gedrückt halten:</b> Taste etwa eine halbe Sekunde halten, bis sie gefüllt ist.<br><b>Zweimal tippen:</b> erstes Tippen färbt die Taste gelb, ein zweites innerhalb von 2,5 Sekunden fährt.</p>' : '') +
+      pick('safety', `Schutz vor versehentlichem Antippen <button class="info" data-info aria-label="Erklärung" aria-expanded="${!!this._info}">i</button>`, [['off', 'Aus'], ['hold', 'Gedrückt halten'], ['double', 'Zweimal tippen'], ['either', 'Halten oder zweimal'], ['both', 'Tippen, dann halten']]).replace('class="chips"', 'class="chips wrap"') +
+      (this._info ? '<p class="help">Gilt für alle Tasten, die einen Rollladen fahren. Stopp reagiert immer sofort.<br><b>Aus:</b> ein Tippen fährt.<br><b>Gedrückt halten:</b> Taste etwa eine halbe Sekunde halten, bis sie gefüllt ist.<br><b>Zweimal tippen:</b> erstes Tippen färbt die Taste gelb, ein zweites innerhalb von 2,5 Sekunden fährt.<br><b>Halten oder zweimal:</b> beides fährt, ein einzelnes kurzes Tippen nicht.<br><b>Tippen, dann halten:</b> strengster Schutz. Erst antippen (gelb), dann die gelbe Taste halten.</p>' : '') +
       this._switch('data-always', c.highlight_always, 'Hervorgehobene Fenster nicht mit einklappen') +
       `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
       (this._colorOpen ? `<div class="swatches">${[...SP_COLORS, ...SP_COLORS_MORE].map((x) => `<button data-color="${x}" style="background:${x}" class="${spColor(c.highlight_color).toUpperCase() === x ? 'on' : ''}" aria-label="${x}"></button>`).join('')}</div>
@@ -784,10 +796,10 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-done]', 'click', (el) => { this._pick = null; this._setClock(el.dataset.done, this._wheel); this._render(); });
     this._wheels();
     q('[data-morning]', 'click', (el) => cover(el.dataset.morning, { morning: el.dataset.v, open: el.dataset.v !== 'manual' }));
-    q('[data-mpos]', 'input', (el) => { el.nextElementSibling.textContent = `${el.value} %`; });
+    q('[data-mpos]', 'input', (el) => { el.style.setProperty('--p', `${el.value}%`); el.nextElementSibling.textContent = `${el.value} %`; });
     q('[data-mpos]', 'change', (el) => cover(el.dataset.mpos, { morning_position: Number(el.value) }));
     q('[data-type]', 'click', (el) => this._set('types', { ...(this._config.types || {}), [el.dataset.type]: el.dataset.v }));
-    q('[data-pos]', 'input', (el) => { el.nextElementSibling.textContent = `${el.value} %`; });
+    q('[data-pos]', 'input', (el) => { el.style.setProperty('--p', `${el.value}%`); el.nextElementSibling.textContent = `${el.value} %`; });
     q('[data-pos]', 'change', (el) => cover(el.dataset.pos, { position: Number(el.value) }));
     q('[data-skip]', 'change', (el) => cover(el.dataset.skip, { skip_all: el.checked }));
     q('[data-level]', 'click', (el) => {
@@ -840,7 +852,8 @@ h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-tex
 .main .win{width:30px;height:39px;flex:none}.main span{flex:1;min-width:0;display:flex;flex-direction:column}small{font-size:11px;color:var(--secondary-text-color)}
 .body{padding:0 12px 12px}em{display:block;font-style:normal;font-size:12px;color:var(--secondary-text-color);margin:10px 0 4px}
 .chips{display:flex;gap:4px}.chips button{flex:1;padding:8px 2px;font-size:13px}.chips.wrap{flex-wrap:wrap}.chips.wrap button{flex:none;padding:8px 12px}
-.range{display:flex;align-items:center;gap:10px;margin-top:8px}.range input{flex:1;accent-color:#5B9BD5}output{width:48px;text-align:right}
+.range{display:flex;align-items:center;gap:10px;margin-top:8px}.range input{flex:1;accent-color:#5B9BD5}
+.range input.pos{-webkit-appearance:none;appearance:none;height:14px;border-radius:7px;background:linear-gradient(90deg,#8888884d var(--p),#5B9BD5 var(--p))}.pos::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:22px;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}.pos::-moz-range-thumb{width:10px;height:22px;border:0;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}output{width:48px;text-align:right}
 .sw{display:flex;align-items:center;gap:10px;padding:10px 0 2px;cursor:pointer}.sw span{flex:1}.sw input{position:absolute;opacity:0;width:0;height:0}
 .sw b{width:38px;height:22px;border-radius:22px;background:#80808066;position:relative;flex:none}.sw b::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:16px;background:#fff;transition:left .15s}
 .sw input:checked+b{background:#5B9BD5}.sw input:checked+b::after{left:19px}.sw input:focus-visible+b{outline:2px solid #5B9BD5;outline-offset:2px}
