@@ -67,18 +67,41 @@ def timed(data: dict, now: datetime) -> list[str]:
     ]
 
 
+def morning_mode(cfg: dict) -> str:
+    """Morning rule; older settings only know the flag 'open'."""
+    return cfg.get("morning") or ("auto" if cfg.get("open") else "manual")
+
+
+def timed_open(data: dict, now: datetime) -> list[str]:
+    """Covers with an own opening time that is due at this minute."""
+    if not window(data, "morning", now):
+        return []
+    hhmm = now.strftime("%H:%M")
+    return [
+        entity_id
+        for entity_id, cfg in data["covers"].items()
+        if morning_mode(cfg) == "time" and cfg.get("morning_time", "07:00") == hhmm
+    ]
+
+
 def plan(covers: dict, action: str) -> dict:
-    """Which covers to move. action: 'morning', 'evening', 'timed', 'up', 'down'.
+    """Which covers to move. action: 'morning', 'evening', 'timed', 'timed_open', 'up', 'down'.
 
     'up'/'down' are the manual all-buttons of the card.
     """
-    result: dict = {"open": [], "close": [], "position": {}}
+    result: dict = {"open": [], "close": [], "position": {}, "raise": {}}
     for entity_id, cfg in covers.items():
         if action in ("up", "down") and cfg.get("skip_all"):
             continue
         mode = cfg.get("evening", "manual")
-        if action in ("morning", "up"):
-            if cfg.get("open"):
+        if action in ("morning", "timed_open", "up"):
+            rule = morning_mode(cfg)
+            if rule == "position":
+                if action != "timed_open":
+                    result["raise"][entity_id] = int(cfg.get("morning_position", 50))
+            elif rule == {"morning": "auto", "timed_open": "time"}.get(action) or (
+                action == "up" and rule != "manual"
+            ):
                 result["open"].append(entity_id)
         elif action == "timed":
             if mode == "midnight":

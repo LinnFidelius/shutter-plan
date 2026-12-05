@@ -13,7 +13,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 
-from .const import CARD_URL, DAYS, DOMAIN, MODES, VERSION
+from .const import CARD_URL, DAYS, DOMAIN, MODES, MORNING_MODES, VERSION
 from .manager import ShutterPlan
 
 
@@ -29,6 +29,7 @@ def _window(value):
     return [start, end]
 
 
+CLOCK = vol.All(str, vol.Match(r"^([01]\d|2[0-3]):[0-5]\d$"))
 WEEK = vol.Schema({vol.In(DAYS): _window})
 COVER = vol.Schema(
     {
@@ -36,7 +37,10 @@ COVER = vol.Schema(
         vol.Required("evening"): vol.In(MODES),
         vol.Optional("position", default=20): vol.All(int, vol.Range(0, 100)),
         vol.Optional("skip_all", default=False): bool,
-        vol.Optional("time", default="00:00"): vol.All(str, vol.Match(r"^([01]\d|2[0-3]):[0-5]\d$")),
+        vol.Optional("morning"): vol.In(MORNING_MODES),
+        vol.Optional("morning_time", default="07:00"): CLOCK,
+        vol.Optional("morning_position", default=50): vol.All(int, vol.Range(0, 100)),
+        vol.Optional("time", default="00:00"): CLOCK,
     }
 )
 

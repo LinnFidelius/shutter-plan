@@ -1,8 +1,8 @@
 /* Shutter Plan card. German UI. */
 const SP_DAYS = [['mon','Mo'],['tue','Di'],['wed','Mi'],['thu','Do'],['fri','Fr'],['sat','Sa'],['sun','So']];
 const SP_GROUPS = [['week','Mo bis Fr',['mon','tue','wed','thu','fri']],['end','Sa und So',['sat','sun']]];
-const SP_MODES = [['close','zu'],['midnight','zur Uhrzeit'],['position','nur bis %'],['manual','nur manuell']];
-const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, highlight_always: false };
+const SP_MODES = [['close','auto'],['midnight','zur Uhrzeit'],['position','nur bis %'],['manual','nur manuell']];
+const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, highlight_always: false };
 const SP_PART = { morning: ['06:00','08:00'], evening: ['17:00','22:00'] };
 const spEsc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -28,6 +28,7 @@ const spSort = (ids, order = []) => {
   const rank = (id) => (order.indexOf(id) + 1) || order.length + 1;
   return [...ids].sort((a, b) => rank(a) - rank(b));
 };
+const spMorning = (c) => c.morning || (c.open ? 'auto' : 'manual');
 const spShort = (name) => name.replace(/^(Rollo|Rollladen)\s+/i, '');
 
 /* Set one end of a time window; if it passes the other end, that one moves one hour away. */
@@ -41,25 +42,45 @@ const spWindowFix = (old, i, value) => {
   return w;
 };
 
-/* Isometric window; the shutter follows the position (100 = open). */
-function spWindow(pos, door) {
-  const P = (x, y) => [10 + x, 8 + y + x * 0.5];
+/* Isometric windows and doors; the shutter follows the position (100 = open). */
+const SP_TYPES = { single: ['Einflügelig', 48, 82, 1], double: ['Zweiflügelig', 70, 86, 2], small: ['Klein', 52, 52, 1], door: ['Tür', 46, 108, 1], patio: ['Terrassentür', 72, 100, 2] };
+const spType = (cfg, id, name) => cfg?.types?.[id] || (/tür|door/i.test(name) ? 'door' : 'double');
+function spWindow(pos, type = 'double') {
+  const [, w, h, wings] = SP_TYPES[type] || SP_TYPES.double;
+  const tall = type === 'door' || type === 'patio';
+  const x0 = (106 - w - 12) / 2 + 3, y0 = (142 - h - w / 2) / 2 + 3;
+  const P = (x, y) => [x0 + x, y0 + y + x * 0.5];
   const poly = (pts, fill, extra = '') => `<polygon points="${pts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ')}" fill="${fill}" ${extra}/>`;
-  const face = (x0, y0, x1, y1, fill, extra) => poly([P(x0,y0), P(x1,y0), P(x1,y1), P(x0,y1)], fill, extra);
+  const face = (a, b, c, d, fill, extra) => poly([P(a,b), P(c,b), P(c,d), P(a,d)], fill, extra);
   const sh = (q) => [q[0] + 12, q[1] - 6], off = (q) => [q[0] - 5, q[1] + 2.5];
-  let s = '<ellipse cx="58" cy="128" rx="44" ry="7" fill="#000" opacity=".13"/>' +
-    poly([P(0,0), P(70,0), sh(P(70,0)), sh(P(0,0))], '#fff') + poly([P(70,0), P(70,86), sh(P(70,86)), sh(P(70,0))], '#C9CDD6') +
-    face(0,0,70,86,'#ECEEF3') + face(7,10,63,80,'url(#spg)') + poly([P(14,80), P(34,10), P(44,10), P(24,80)], '#fff', 'opacity=".28"') +
-    (door ? face(53,42,57,58,'#fff') : face(34,10,36.5,80,'#fff'));
-  const c = 70 * (100 - pos) / 100;
-  if (c > 0) {
-    s += face(7,10,63,10 + c,'#E3E6F5');
-    for (let y = 15; y < 10 + c - 2; y += 6) s += face(7,y,63,y + 1.3,'#AFB4C6');
-    s += face(7,Math.max(10, 7 + c),63,10 + c,'#8497B0');
+  const foot = P(w / 2 + 6, h);
+  let s = `<ellipse cx="${foot[0]}" cy="${foot[1] + 5}" rx="${w / 2 + 9}" ry="7" fill="#000" opacity=".13"/>` +
+    poly([P(0,0), P(w,0), sh(P(w,0)), sh(P(0,0))], '#fff') + poly([P(w,0), P(w,h), sh(P(w,h)), sh(P(w,0))], '#C9CDD6') +
+    face(0,0,w,h,'#ECEEF3');
+  const top = 10, bottom = h - (tall ? 3 : 6), wing = (w - 14) / wings;
+  for (let i = 0; i < wings; i++) {
+    const l = 7 + i * wing + (i ? 1.5 : 0), r = 7 + (i + 1) * wing - (i < wings - 1 ? 1.5 : 0);
+    if (type === 'door') {
+      // Door leaf with glass on top, a solid panel below and a lever handle.
+      s += face(l, top, r, bottom, '#D5D8E0') + face(l + 5, top + 6, r - 5, h * 0.55, 'url(#spg)') +
+        face(l + 5, h * 0.64, r - 5, bottom - 7, '#C3C8D4') + face(l + 7, h * 0.66, r - 7, bottom - 9, '#E3E6ED') +
+        face(r - 10, h * 0.57, r - 2, h * 0.57 + 2.6, '#5F6779') + face(r - 4.5, h * 0.55, r - 1.5, h * 0.62, '#5F6779');
+    } else {
+      s += face(l, top, r, bottom, 'url(#spg)') + poly([P(l + wing * 0.15, bottom), P(l + wing * 0.55, top), P(l + wing * 0.8, top), P(l + wing * 0.4, bottom)], '#fff', 'opacity=".25"');
+      const hx = i ? l + 2 : r - 4;
+      if (type !== 'small') s += face(hx, h * 0.52, hx + 2, h * 0.52 + 9, '#fff');
+    }
   }
-  const a = P(3,0), b = P(67,0), cc = P(67,11), d = P(3,11);
+  if (tall) s += face(0, h - 3, w, h, '#8497B0');
+  const c = (bottom - top) * (100 - pos) / 100;
+  if (c > 0) {
+    s += face(7,top,w - 7,top + c,'#E3E6F5');
+    for (let y = top + 5; y < top + c - 2; y += 6) s += face(7,y,w - 7,y + 1.3,'#AFB4C6');
+    s += face(7,Math.max(top, top + c - 3),w - 7,top + c,'#8497B0');
+  }
+  const a = P(3,0), b = P(w - 3,0), cc = P(w - 3,11), d = P(3,11);
   s += poly([a, b, off(b), off(a)], '#D5D8E0') + poly([off(b), b, cc, off(cc)], '#7F879B') + poly([off(a), off(b), off(cc), off(d)], '#AEB4C2');
-  return `<svg class="win" viewBox="2 -2 106 138"><defs><linearGradient id="spg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#CCFFFF"/><stop offset="1" stop-color="#5B9BD5"/></linearGradient></defs>${s}</svg>`;
+  return `<svg class="win" xmlns="http://www.w3.org/2000/svg" viewBox="2 -2 106 148"><defs><linearGradient id="spg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#CCFFFF"/><stop offset="1" stop-color="#5B9BD5"/></linearGradient></defs>${s}</svg>`;
 }
 
 const spIcon = (t, size = 18) => {
@@ -158,7 +179,7 @@ class ShutterPlanCard extends HTMLElement {
     const move = this._moving(id);
     const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>` : text;
     return `<div class="tile ${this._config.highlight.includes(id) ? 'hl' : ''} ${move ? 'mv' : ''}">${mark}
-      <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), /tür|door/i.test(name))}</button>
+      <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), spType(this._config, id, name))}</button>
       <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${status}</div>${this._controls(id, this._config.controls)}</div>`;
   }
 
@@ -210,7 +231,7 @@ class ShutterPlanCard extends HTMLElement {
     if (this._popup && d?.covers[this._popup]) {
       const id = this._popup;
       popup = `<div class="veil" data-close><div class="pop"><div class="ph"><b>${spEsc(spName(this._hass, id))}</b><button class="x" data-x aria-label="schließen">&times;</button></div>
-        <div class="big">${spWindow(this._pos(id))}</div><div class="pc">${this._pos(id)} %</div>${this._controls(id, 'both')}</div></div>`;
+        <div class="big">${spWindow(this._pos(id), spType(cfg, id, spName(this._hass, id)))}</div><div class="pc">${this._pos(id)} %</div>${this._controls(id, 'both')}</div></div>`;
     }
     root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}" style="--cols:${cols}">
       ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}</ha-card>${popup ? `<div class="${dark ? 'dk' : 'lt'}">${popup}</div>` : ''}`;
@@ -231,7 +252,7 @@ class ShutterPlanCard extends HTMLElement {
       const floor = this._floors.find((f) => f.name === el.dataset.floor);
       const rules = this._data.covers;
       const ids = this._targets(floor ? floor.ids : Object.keys(rules))
-        .filter((id) => (el.dataset.move === 'up' ? rules[id].open : rules[id].evening === 'close' || (rules[id].evening === 'position' && this._pos(id) > rules[id].position)));
+        .filter((id) => (el.dataset.move === 'up' ? spMorning(rules[id]) !== 'manual' && !(spMorning(rules[id]) === 'position' && this._pos(id) >= rules[id].morning_position) : rules[id].evening === 'close' || (rules[id].evening === 'position' && this._pos(id) > rules[id].position)));
       this._sent(ids, el.dataset.move);
       this._hass.callWS({ type: 'shutter_plan/move', direction: el.dataset.move, ...(floor ? { entities: floor.ids } : {}) }).catch(fail);
     });
@@ -342,9 +363,31 @@ class ShutterPlanCardEditor extends HTMLElement {
     return `<div class="chips">${options.map(([v, t]) => `<button ${attr} data-v="${v}" class="${String(current) === String(v) ? 'sel' : ''}" aria-pressed="${String(current) === String(v)}">${t}</button>`).join('')}</div>`;
   }
   _switch(attr, on, label) { return `<label class="sw"><span>${label}</span><input type="checkbox" ${attr} ${on ? 'checked' : ''}><b></b></label>`; }
+  /* Own time picker: hour grid and 5 minute steps, no system dialog. */
+  _clock(key, value, label) {
+    const open = this._pick === key, [h, m] = value.split(':');
+    const grid = (part, list, current) => `<div class="grid ${part}">${list.map((v) => `<button data-clock="${key}" data-part="${part}" data-v="${v}" data-now="${value}" class="${v === current ? 'sel' : ''}">${v}</button>`).join('')}</div>`;
+    const two = (n) => String(n).padStart(2, '0');
+    return `<div class="clock"><button class="face" data-pick="${key}" aria-expanded="${open}"><span>${label}</span><strong>${value}</strong></button>
+      ${open ? `<em>Stunde</em>${grid('h', [...Array(24)].map((_, i) => two(i)), h)}<em>Minute</em>${grid('m', [...Array(12)].map((_, i) => two(i * 5)), m)}` : ''}</div>`;
+  }
+  _setClock(key, value) {
+    const [kind, a, b] = key.split('|');
+    if (kind === 'w') {
+      const w = { ...this._data[a] };
+      b.split(',').forEach((day) => { w[day] = spWindowFix(w[day] || SP_PART[a], Number(key.split('|')[3]), value); });
+      this._save({ [a]: w });
+      return;
+    }
+    const covers = structuredClone(this._data.covers);
+    covers[a][kind === 'm' ? 'morning_time' : 'time'] = value;
+    this._save({ covers });
+  }
+
   _summary(c) {
-    const evening = { close: 'zu', midnight: `um ${c.time || '00:00'} zu`, position: `bis ${c.position ?? 20} %`, manual: 'nur manuell' }[c.evening];
-    return `morgens ${c.open ? 'auf' : 'nichts'} · abends ${evening}`;
+    const morning = { auto: 'auto', time: `um ${c.morning_time || '07:00'}`, position: `bis ${c.morning_position ?? 50} %`, manual: 'nur manuell' }[spMorning(c)];
+    const evening = { close: 'auto', midnight: `um ${c.time || '00:00'} zu`, position: `bis ${c.position ?? 20} %`, manual: 'nur manuell' }[c.evening];
+    return `morgens ${morning} · abends ${evening}`;
   }
 
   _floorChips(id) {
@@ -359,14 +402,17 @@ class ShutterPlanCardEditor extends HTMLElement {
     const hl = (this._config.highlight || []).includes(id);
     return `<div class="card ${open ? 'open' : ''} ${hl ? 'hl' : ''}" data-row="${id}"><div class="line">
         <button class="grip" data-grip="${id}" aria-label="${spEsc(name)} verschieben">&#8801;</button>
-        <button class="main" data-sel="${id}" aria-expanded="${open}">${spWindow(c.open ? 70 : 20, /tür|door/i.test(name))}<span><strong>${spEsc(name)}</strong><small>${this._summary(c)}</small></span>${spIcon(open ? 'up' : 'down', 18)}</button></div>
-      ${open ? `<div class="body"><em>Morgens</em>${this._chips(`data-open="${id}"`, c.open, [[true, 'Öffnen'], [false, 'Nichts tun']])}
-        <em>Abends</em>${this._chips(`data-mode="${id}"`, c.evening, [['close', 'Zu'], ['midnight', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
-        ${c.evening === 'midnight' ? `<em>Schließt um</em><input type="time" data-ctime="${id}" value="${c.time || '00:00'}">` : ''}
+        <button class="main" data-sel="${id}" aria-expanded="${open}">${spWindow(60, spType(this._config, id, name))}<span><strong>${spEsc(name)}</strong><small>${this._summary(c)}</small></span>${spIcon(open ? 'up' : 'down', 18)}</button></div>
+      ${open ? `<div class="body"><em>Morgens</em>${this._chips(`data-morning="${id}"`, spMorning(c), [['auto', 'Auto'], ['time', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
+        ${spMorning(c) === 'time' ? this._clock(`m|${id}`, c.morning_time || '07:00', 'Öffnet um') : ''}
+        ${spMorning(c) === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.morning_position ?? 50}" data-mpos="${id}"><output>${c.morning_position ?? 50} %</output></div>` : ''}
+        <em>Abends</em>${this._chips(`data-mode="${id}"`, c.evening, [['close', 'Auto'], ['midnight', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
+        ${c.evening === 'midnight' ? this._clock(`e|${id}`, c.time || '00:00', 'Schließt um') : ''}
         ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" data-pos="${id}"><output>${c.position ?? 20} %</output></div>` : ''}
         ${this._floorChips(id)}
         ${this._switch(`data-skip="${id}"`, c.skip_all, 'Bei Alle- und Etagentasten auslassen')}
         ${this._switch(`data-hl="${id}"`, hl, 'Auf der Karte hervorheben')}
+        <em>Fenstertyp</em><div class="types">${Object.entries(SP_TYPES).map(([k, [label]]) => `<button data-type="${id}" data-v="${k}" class="${spType(this._config, id, name) === k ? 'sel' : ''}">${spWindow(70, k)}<span>${label}</span></button>`).join('')}</div>
         <div class="acts"><button data-step="-1" data-id="${id}">Nach vorne</button><button data-step="1" data-id="${id}">Nach hinten</button>
         <button data-copy="${id}">Regel für ganze Etage</button><button class="del" data-remove="${id}">Entfernen</button></div></div>` : ''}</div>`;
   }
@@ -387,7 +433,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     const same = (days) => ['morning', 'evening'].every((p) => days.every((k) => JSON.stringify(d[p][k]) === JSON.stringify(d[p][days[0]])));
     const row = (days, label) => `<div class="card pad"><strong>${label}</strong>${[['morning', 'Morgens'], ['evening', 'Abends']].map(([p, t]) => {
       const w = d[p][days[0]], k = days.join(',');
-      return this._switch(`data-on="${p}" data-days="${k}"`, w, t) + (w ? `<div class="time">${[0, 1].map((i) => `<label>${i ? 'spätestens' : 'frühestens'}<input type="time" data-time="${p}" data-days="${k}" data-i="${i}" value="${w[i]}"></label>`).join('')}</div>` : '');
+      return this._switch(`data-on="${p}" data-days="${k}"`, w, t) + (w ? [0, 1].map((i) => this._clock(`w|${p}|${k}|${i}`, w[i], i ? 'spätestens' : 'frühestens')).join('') : '');
     }).join('')}</div>`;
     return '<p>Morgens fährt es bei Sonnenaufgang, abends bei Sonnenuntergang, jeweils innerhalb des Zeitfensters.</p>' + SP_GROUPS.map(([key, label, days]) => {
       const split = this['_split_' + key] || !same(days);
@@ -420,7 +466,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     const body = d ? { covers: () => this._covers(), times: () => this._times(), persons: () => this._persons(), view: () => this._view() }[this._tab]() : '';
     this.shadowRoot.innerHTML = `<style>${SP_EDIT_CSS}</style><div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${this._tab === k ? 'sel' : ''}">${t}</button>`).join('')}</div>
     ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}
-    <p>${{ covers: 'Regeln werden sofort gespeichert. Etage, Reihenfolge und Hervorheben erst mit "Speichern".', times: 'Wird sofort gespeichert.', persons: 'Wird sofort gespeichert.', view: 'Wird mit "Speichern" übernommen.' }[this._tab]}</p>`;
+    <p>${{ covers: 'Regeln werden sofort gespeichert. Etage, Fenstertyp, Reihenfolge und Hervorheben erst mit "Speichern".', times: 'Wird sofort gespeichert.', persons: 'Wird sofort gespeichert.', view: 'Wird mit "Speichern" übernommen.' }[this._tab]}</p>`;
     this._bind();
   }
 
@@ -480,9 +526,18 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-add]', 'click', (el) => add(el.dataset.add));
     q('[data-addsel]', 'change', (el) => el.value && add(el.value));
     q('[data-remove]', 'click', (el) => { const c = covers(); delete c[el.dataset.remove]; this._save({ covers: c }); });
-    q('[data-open]', 'click', (el) => cover(el.dataset.open, { open: el.dataset.v === 'true' }));
     q('[data-mode]', 'click', (el) => cover(el.dataset.mode, { evening: el.dataset.v }));
-    q('[data-ctime]', 'change', (el) => el.value && cover(el.dataset.ctime, { time: el.value.slice(0, 5) }));
+    q('[data-pick]', 'click', (el) => { this._pick = this._pick === el.dataset.pick ? null : el.dataset.pick; this._render(); });
+    q('[data-clock]', 'click', (el) => {
+      const [h, m] = el.dataset.now.split(':');
+      const value = el.dataset.part === 'h' ? `${el.dataset.v}:${m}` : `${h}:${el.dataset.v}`;
+      if (el.dataset.part === 'm') this._pick = null;
+      this._setClock(el.dataset.clock, value);
+    });
+    q('[data-morning]', 'click', (el) => cover(el.dataset.morning, { morning: el.dataset.v, open: el.dataset.v !== 'manual' }));
+    q('[data-mpos]', 'input', (el) => { el.nextElementSibling.textContent = `${el.value} %`; });
+    q('[data-mpos]', 'change', (el) => cover(el.dataset.mpos, { morning_position: Number(el.value) }));
+    q('[data-type]', 'click', (el) => this._set('types', { ...(this._config.types || {}), [el.dataset.type]: el.dataset.v }));
     q('[data-pos]', 'input', (el) => { el.nextElementSibling.textContent = `${el.value} %`; });
     q('[data-pos]', 'change', (el) => cover(el.dataset.pos, { position: Number(el.value) }));
     q('[data-skip]', 'change', (el) => cover(el.dataset.skip, { skip_all: el.checked }));
@@ -495,7 +550,6 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-person]', 'change', (el) => this._save({ persons: el.checked ? [...d.persons, el.dataset.person] : d.persons.filter((p) => p !== el.dataset.person) }));
     const week = (part, days, value) => { const w = { ...d[part] }; days.split(',').forEach((k) => { w[k] = value(w[k]); }); this._save({ [part]: w }); };
     q('[data-on]', 'change', (el) => week(el.dataset.on, el.dataset.days, () => (el.checked ? [...SP_PART[el.dataset.on]] : null)));
-    q('[data-time]', 'change', (el) => week(el.dataset.time, el.dataset.days, (old) => spWindowFix(old || SP_PART[el.dataset.time], Number(el.dataset.i), el.value.slice(0, 5))));
     q('[data-split]', 'click', (el) => { const k = '_split_' + el.dataset.split; this[k] = !this[k]; this._render(); });
     q('[data-title]', 'change', (el) => this._set('title', el.value));
     q('[data-cfg]', 'click', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.dataset.v) : el.dataset.v));
@@ -524,8 +578,10 @@ h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-tex
 .sw b{width:38px;height:22px;border-radius:22px;background:#80808066;position:relative;flex:none}.sw b::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:16px;background:#fff;transition:left .15s}
 .sw input:checked+b{background:#5B9BD5}.sw input:checked+b::after{left:19px}.sw input:focus-visible+b{outline:2px solid #5B9BD5;outline-offset:2px}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:12px}.acts button{font-size:12px}.del{color:var(--error-color,#c33)}
-.time{display:flex;gap:8px;margin:6px 0 4px}.time label{flex:1;font-size:11px;color:var(--secondary-text-color)}
-input[type=time],input[type=text],select{box-sizing:border-box;width:100%;font:inherit;color:var(--primary-text-color);background:var(--soft);border:1px solid var(--divider-color);border-radius:10px;padding:8px}
+.clock{margin-top:6px}.face{width:100%;display:flex;justify-content:space-between;align-items:center}.face strong{font-size:20px;font-variant-numeric:tabular-nums;color:#5B9BD5}
+.clock .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}.clock .grid button{padding:8px 0;font-variant-numeric:tabular-nums}
+.types{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}.types button{padding:6px 0;display:flex;flex-direction:column;align-items:center;font-size:9px;min-width:0}.types .win{width:34px;height:47px}.types button.sel{background:#5B9BD5}
+input[type=text],select{box-sizing:border-box;width:100%;font:inherit;color:var(--primary-text-color);background:var(--soft);border:1px solid var(--divider-color);border-radius:10px;padding:8px}
 option{background:var(--card-background-color,#222);color:var(--primary-text-color,#eee)}
 .link{background:none;color:#5B9BD5;padding:4px 2px 10px}.err{color:var(--error-color)}
 `;

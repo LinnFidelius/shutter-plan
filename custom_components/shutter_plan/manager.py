@@ -58,7 +58,8 @@ class ShutterPlan:
             return
         action = logic.due(self.data, event, now, sun.state == "above_horizon")
         timed = logic.timed(self.data, now) if event == "tick" else []
-        if action is None and not timed:
+        opening = logic.timed_open(self.data, now) if event == "tick" else []
+        if action is None and not timed and not opening:
             return
         states = [
             state.state if (state := self.hass.states.get(p)) else None
@@ -73,6 +74,8 @@ class ShutterPlan:
             await self.async_move(action)
         if timed:
             await self.async_move("timed", timed)
+        if opening:
+            await self.async_move("timed_open", opening)
 
     async def async_move(self, action: str, only: list[str] | None = None) -> None:
         covers = self.data["covers"]
@@ -84,6 +87,17 @@ class ShutterPlan:
                 await self.hass.services.async_call(
                     "cover", service, {"entity_id": moves[key]}
                 )
+        for entity_id, target in moves["raise"].items():
+            state = self.hass.states.get(entity_id)
+            current = state.attributes.get("current_position") if state else None
+            # Never drive downwards in the morning.
+            if current is not None and current >= target:
+                continue
+            await self.hass.services.async_call(
+                "cover",
+                "set_cover_position",
+                {"entity_id": entity_id, "position": target},
+            )
         for entity_id, target in moves["position"].items():
             state = self.hass.states.get(entity_id)
             current = state.attributes.get("current_position") if state else None

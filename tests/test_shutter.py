@@ -43,7 +43,7 @@ def test_presence_and_plan():
     assert logic.nobody_home(["not_home", "Work"])
     assert not logic.nobody_home(["not_home", "home"])
     assert not logic.nobody_home(["unknown"])
-    assert logic.plan(COVERS, "evening") == {"open": [], "close": ["cover.normal"], "position": {"cover.bed": 18}}
+    assert logic.plan(COVERS, "evening") == {"open": [], "close": ["cover.normal"], "position": {"cover.bed": 18}, "raise": {}}
     assert logic.plan(COVERS, "timed")["close"] == ["cover.deko"]
     assert len(logic.plan(COVERS, "morning")["open"]) == 4
 
@@ -103,3 +103,21 @@ def test_skip_all_only_affects_buttons():
     assert logic.plan(covers, "down")["close"] == []
     assert logic.plan(covers, "morning")["open"] == ["cover.a"]
     assert logic.plan(covers, "evening")["close"] == ["cover.a"]
+
+
+def test_morning_rules():
+    from custom_components.shutter_plan import logic
+
+    d = logic.default_data()
+    d["covers"] = {
+        "cover.old": {"open": True, "evening": "close"},
+        "cover.time": {"open": True, "evening": "close", "morning": "time", "morning_time": "07:15"},
+        "cover.part": {"open": True, "evening": "close", "morning": "position", "morning_position": 40},
+        "cover.hand": {"open": False, "evening": "close", "morning": "manual"},
+    }
+    morning = logic.plan(d["covers"], "morning")
+    assert morning["open"] == ["cover.old"] and morning["raise"] == {"cover.part": 40}
+    monday = MON(7, 15)
+    assert logic.timed_open(d, monday) == ["cover.time"]
+    assert logic.plan({"cover.time": d["covers"]["cover.time"]}, "timed_open")["open"] == ["cover.time"]
+    assert logic.plan(d["covers"], "up")["open"] == ["cover.old", "cover.time"]
