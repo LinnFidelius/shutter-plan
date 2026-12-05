@@ -1,0 +1,13 @@
+{
+  "domain": "shutter_plan",
+  "name": "Shutter Plan (Rollladen-Zeitplan)",
+  "codeowners": ["@LinnFidelius"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api", "cover", "sun"],
+  "documentation": "https://github.com/LinnFidelius/shutter-plan",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/LinnFidelius/shutter-plan/issues",
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

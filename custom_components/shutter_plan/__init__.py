@@ -1,0 +1,109 @@
+"""Shutter Plan: time and sun based shutter control with per-window rules."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+
+from .const import CARD_URL, DAYS, DOMAIN, MODES, VERSION
+from .manager import ShutterPlan
+
+
+def _window(value):
+    if value is None:
+        return None
+    start, end = vol.Schema(vol.ExactSequence([str, str]))(value)
+    for item in (start, end):
+        if not (len(item) == 5 and cv.time(item)):
+            raise vol.Invalid("time must be HH:MM")
+    if not "00:00" < start < end:
+        raise vol.Invalid("window must start after 00:00 and before its end")
+    return [start, end]
+
+
+WEEK = vol.Schema({vol.In(DAYS): _window})
+COVER = vol.Schema(
+    {
+        vol.Required("open"): bool,
+        vol.Required("evening"): vol.In(MODES),
+        vol.Optional("position", default=20): vol.All(int, vol.Range(0, 100)),
+    }
+)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    manager = ShutterPlan(hass)
+    await manager.async_start()
+    if DOMAIN not in hass.data:
+        # Register once per run: card file and websocket commands.
+        path = Path(__file__).parent / "frontend" / "shutter-plan-card.js"
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL, str(path), False)]
+        )
+        add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
+        for command in (ws_get, ws_save, ws_move):
+            websocket_api.async_register_command(hass, command)
+    hass.data[DOMAIN] = manager
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if manager := hass.data.get(DOMAIN):
+        manager.async_stop()
+        hass.data[DOMAIN] = None
+    return True
+
+
+def _manager(hass, connection, msg) -> ShutterPlan | None:
+    manager = hass.data.get(DOMAIN)
+    if manager is None:
+        connection.send_error(msg["id"], "not_loaded", "Shutter Plan is not loaded")
+    return manager
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/get"})
+@websocket_api.async_response
+async def ws_get(hass, connection, msg):
+    if manager := _manager(hass, connection, msg):
+        connection.send_result(msg["id"], manager.data)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/save",
+        vol.Optional("enabled"): bool,
+        vol.Optional("persons"): [cv.entity_domain("person")],
+        vol.Optional("morning"): WEEK,
+        vol.Optional("evening"): WEEK,
+        vol.Optional("covers"): {cv.entity_domain("cover"): COVER},
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_save(hass, connection, msg):
+    if manager := _manager(hass, connection, msg):
+        await manager.async_save(
+            {k: v for k, v in msg.items() if k not in ("id", "type")}
+        )
+        connection.send_result(msg["id"], manager.data)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/move",
+        vol.Required("direction"): vol.In(("up", "down")),
+    }
+)
+@websocket_api.async_response
+async def ws_move(hass, connection, msg):
+    if manager := _manager(hass, connection, msg):
+        await manager.async_move(msg["direction"])
+        connection.send_result(msg["id"])

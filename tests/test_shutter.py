@@ -1,0 +1,89 @@
+from datetime import datetime
+
+import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_mock_service,
+)
+
+from custom_components.shutter_plan import logic
+
+COVERS = {
+    "cover.normal": {"open": True, "evening": "close"},
+    "cover.deko": {"open": True, "evening": "midnight"},
+    "cover.bed": {"open": True, "evening": "position", "position": 18},
+    "cover.door": {"open": True, "evening": "manual"},
+}
+MON = lambda h, m: datetime(2026, 12, 7, h, m)
+
+
+@pytest.fixture(autouse=True)
+def _enable(enable_custom_integrations):
+    yield
+
+
+def test_windows():
+    d = logic.default_data()
+    assert logic.due(d, "tick", MON(6, 0), False) is None
+    assert logic.due(d, "tick", MON(6, 0), True) == "morning"
+    assert logic.due(d, "sunrise", MON(7, 0), True) == "morning"
+    assert logic.due(d, "sunrise", MON(8, 30), True) is None
+    assert logic.due(d, "tick", MON(8, 0), False) == "morning"
+    assert logic.due(d, "sunset", MON(17, 30), False) == "evening"
+    assert logic.due(d, "tick", MON(22, 0), True) == "evening"
+    assert logic.due(d, "tick", MON(0, 0), False) == "midnight"
+    d["done"]["morning"] = "2026-12-07"
+    assert logic.due(d, "tick", MON(8, 0), False) is None
+
+
+def test_presence_and_plan():
+    assert logic.nobody_home(["not_home", "Work"])
+    assert not logic.nobody_home(["not_home", "home"])
+    assert not logic.nobody_home(["unknown"])
+    assert logic.plan(COVERS, "evening") == {"open": [], "close": ["cover.normal"], "position": {"cover.bed": 18}}
+    assert logic.plan(COVERS, "midnight")["close"] == ["cover.deko"]
+    assert len(logic.plan(COVERS, "morning")["open"]) == 4
+
+
+async def test_integration(hass, hass_ws_client, freezer):
+    from homeassistant.setup import async_setup_component
+
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    assert await async_setup_component(hass, "http", {})
+    entry = MockConfigEntry(domain="shutter_plan", data={})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "shutter_plan/save", "enabled": True, "persons": ["person.a"], "covers": COVERS})
+    assert (await client.receive_json())["success"]
+    await client.send_json({"id": 2, "type": "shutter_plan/save", "morning": {"mon": ["09:00", "08:00"]}})
+    assert not (await client.receive_json())["success"]
+
+    freezer.move_to("2026-12-07 20:00:00+01:00")
+    close = async_mock_service(hass, "cover", "close_cover")
+    pos = async_mock_service(hass, "cover", "set_cover_position")
+    hass.states.async_set("cover.bed", "open", {"current_position": 100})
+    hass.states.async_set("person.a", "home")
+    hass.states.async_set("sun.sun", "above_horizon")
+    hass.states.async_set("sun.sun", "below_horizon")
+    await hass.async_block_till_done()
+    manager = hass.data["shutter_plan"]
+    manager.data["evening"]["mon"] = ["17:00", "22:00"]
+    hass.states.async_set("sun.sun", "above_horizon")
+    hass.states.async_set("sun.sun", "below_horizon")
+    await hass.async_block_till_done()
+    assert not close and not pos  # someone is home
+
+    hass.states.async_set("person.a", "not_home")
+    hass.states.async_set("sun.sun", "above_horizon")
+    hass.states.async_set("sun.sun", "below_horizon")
+    await hass.async_block_till_done()
+    assert close[0].data["entity_id"] == ["cover.normal"]
+    assert pos[0].data == {"entity_id": "cover.bed", "position": 18}
+
+    hass.states.async_set("sun.sun", "above_horizon")
+    hass.states.async_set("sun.sun", "below_horizon")
+    await hass.async_block_till_done()
+    assert len(close) == 1  # only once per day
+    assert await hass.config_entries.async_unload(entry.entry_id)
