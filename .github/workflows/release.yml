@@ -1,0 +1,28 @@
+name: Release
+
+# Legt automatisch ein GitHub-Release an, sobald sich die Version im Manifest ändert.
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/shutter_plan/manifest.json
+      - .github/workflows/release.yml
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release anlegen (falls neu)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(jq -r .version custom_components/shutter_plan/manifest.json)
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION existiert bereits"
+          else
+            gh release create "v$VERSION" --title "$VERSION" --notes "$(git log -1 --pretty=%s)"
+          fi
