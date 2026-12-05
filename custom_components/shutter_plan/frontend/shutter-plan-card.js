@@ -311,7 +311,7 @@ class ShutterPlanCard extends HTMLElement {
   _grid(ids) { return `<div class="grid">${ids.map((id) => this._tile(id)).join('')}</div>`; }
 
   _render() {
-    if (!this._hass || !this.shadowRoot) return;
+    if (!this._hass || !this.shadowRoot || !this._config) return;
     this._sig = this._signature();
     const root = this.shadowRoot, cfg = this._config, d = this._data;
     const dark = this._hass.themes?.darkMode ?? true;
@@ -710,6 +710,7 @@ class ShutterPlanCardEditor extends HTMLElement {
   }
 
   _render() {
+    if (!this._config) return;
     const d = this._data;
     const tabs = [['covers', 'Fenster'], ['times', 'Zeiten'], ['persons', 'Anwesenheit'], ['view', 'Anzeige']];
     const body = d ? { covers: () => this._covers(), times: () => this._times(), persons: () => this._persons(), view: () => this._view() }[this._tab]() : '';
