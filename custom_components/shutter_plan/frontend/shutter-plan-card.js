@@ -30,6 +30,42 @@ const spSort = (ids, order = []) => {
 };
 /* Sliders react to a sideways swipe only, so scrolling or tapping never moves a shutter.
    The value changes relative to where it was; 'input' and 'change' fire as for a native slider. */
+/* Upright slider beside upright buttons. Only a short hold on the knob grabs it,
+   everywhere else the page scrolls. */
+const spUpright = (input) => {
+  if (input.disabled) return;
+  const box = document.createElement('span');
+  box.className = 'vs';
+  input.replaceWith(box);
+  box.innerHTML = '<span class="tr"><i></i><b></b></span>';
+  box.append(input);
+  input.hidden = true;
+  const track = box.firstChild, knob = track.lastChild;
+  const paint = () => box.style.setProperty('--v', `${input.value}%`);
+  paint();
+  let start = null, timer = null;
+  /* Follow the finger on the window, so leaving the small knob does not end the drag. */
+  const move = (e) => {
+    if (!start) return;
+    if (!start.on) { if (Math.abs(e.clientY - start.y) > 8) end(); return; }
+    input.value = Math.round(Math.max(0, Math.min(100, start.v + ((start.y - e.clientY) / track.clientHeight) * 100)));
+    paint();
+    input.dispatchEvent(new Event('input'));
+  };
+  const up = () => { if (start?.on) input.dispatchEvent(new Event('change')); end(); };
+  const cancel = () => {
+    if (start?.on) { input.value = start.v; paint(); input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('cancel')); }
+    end();
+  };
+  const listen = (how) => [['pointermove', move], ['pointerup', up], ['pointercancel', cancel]].forEach(([t, f]) => window[how](t, f));
+  const end = () => { clearTimeout(timer); box.classList.remove('on'); start = null; listen('removeEventListener'); };
+  knob.addEventListener('pointerdown', (e) => {
+    start = { y: e.clientY, v: Number(input.value), on: false };
+    listen('addEventListener');
+    timer = setTimeout(() => { if (start) { start.on = true; box.classList.add('on'); } }, 180);
+  });
+  knob.addEventListener('contextmenu', (e) => e.preventDefault());
+};
 const spSwipe = (input) => {
   if (input.disabled) return;
   const box = document.createElement('span');
@@ -253,7 +289,7 @@ class ShutterPlanCard extends HTMLElement {
     const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>` : text;
     return `<div class="tile ${this._config.highlight.includes(id) ? 'hl' : ''} ${move ? 'mv' : ''}">${mark}
       <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), spType(this._config, id, name))}</button>
-      <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${status}</div>${this._controls(id, this._config.controls)}</div>`;
+      <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._config.controls)}</div></div>`;
   }
 
   /* Covers the floor slider may move: position support, not marked "nur manuell". */
@@ -359,7 +395,8 @@ class ShutterPlanCard extends HTMLElement {
     const all = (sel, ev, fn) => this.shadowRoot.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, (e) => fn(el, e)));
     const fail = (e) => { this._error = e.message || e.code; this._render(); };
     this._guard();
-    this.shadowRoot.querySelectorAll('input.sl').forEach(spSwipe);
+    const upright = Number(this._config.columns) > 4 && this._config.controls === 'both';
+    this.shadowRoot.querySelectorAll('input.sl').forEach((el) => (upright && el.closest('.tile') ? spUpright(el) : spSwipe(el)));
     all('input.sl', 'cancel', () => { this._dragging = false; });
     all('[data-fold]', 'click', () => {
       this._open = !this._open;
@@ -437,6 +474,9 @@ mark{position:absolute;right:5px;top:5px;display:flex;gap:2px;align-items:center
 mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;padding:2px 3px}
 .nm{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pc{font-size:10px;color:var(--mut);white-space:nowrap}
 .seg{display:flex;margin-top:5px;background:var(--seg);border-radius:12px;color:var(--ic)}.seg button{flex:1;height:34px;min-width:0}
+.ctl{display:contents}.tight .ctl{display:flex;gap:2px;align-items:stretch;justify-content:center;width:100%;margin-top:4px}.tight .ctl .seg{flex:1;min-width:0;margin:0}
+.vs input{display:none!important}.vs{position:relative;flex:1;min-width:0;min-height:96px;touch-action:pan-y}.vs .tr{position:absolute;top:11px;bottom:11px;left:50%;width:8px;margin-left:-4px;border-radius:8px;background:var(--seg)}
+.vs i{position:absolute;left:0;right:0;bottom:0;height:var(--v);border-radius:8px;background:#5B9BD5}.vs b{position:absolute;left:50%;bottom:var(--v);width:20px;height:20px;margin:0 0 -10px -10px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008;touch-action:none;cursor:grab}.vs.on b{box-shadow:0 0 0 5px #5B9BD580}
 .tight .grid{gap:4px}.tight .tile{padding-left:2px;padding-right:2px;min-width:0}.tight .tile .seg{flex-direction:column;display:flex}.tight .nm,.tight .pc{font-size:10px}.tight .tile mark{font-size:8px;padding:1px 3px}
 .swipe{display:block;touch-action:pan-y;cursor:pointer}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
 .sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 var(--p),var(--seg) var(--p))}
