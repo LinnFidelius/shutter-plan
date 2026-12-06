@@ -198,6 +198,11 @@ class ShutterPlanCard extends HTMLElement {
   static getConfigElement() { return document.createElement('shutter-plan-card-editor'); }
 
   setConfig(config) {
+    if (this._config && this.shadowRoot) {
+      /* Repeated setConfig means an open editor: keep the preview from shrinking and shoving the dialog. */
+      this._minH = Math.max(this._minH || 0, this.offsetHeight);
+      this.style.minHeight = `${this._minH}px`;
+    }
     this._config = { ...SP_DEFAULTS, ...config };
     if (this._open === undefined) {
       try { this._open = localStorage.getItem(this._openKey()) === '1'; } catch (e) { this._open = false; }
@@ -297,6 +302,8 @@ class ShutterPlanCard extends HTMLElement {
   _slidable(ids) {
     return ids.filter((id) => ((this._hass.states[id]?.attributes.supported_features ?? 0) & 4) && this._data.covers[id].evening !== 'manual' && !this._data.covers[id].skip_all);
   }
+  _fl(name) { return this._floors.find((f) => f.name === name) || { name, ids: Object.keys(this._data.covers) }; }
+
   _floorBar(f) {
     const n = spEsc(f.name), slide = this._slidable(f.ids);
     const avg = slide.length ? Math.round(slide.reduce((a, id) => a + this._pos(id), 0) / slide.length) : 0;
@@ -324,16 +331,20 @@ class ShutterPlanCard extends HTMLElement {
       const moving = ids.filter((id) => this._moving(id)).length;
       const hidden = spHidden(cfg, floors.map((f) => f.name));
       const selected = floors.filter((f) => !hidden.includes(f.name));
-      const top = cfg.buttons === 'floors'
+      const inline = cfg.buttons === 'inline' || cfg.buttons === 'inline_slider';
+      const all = { name: '*', ids };
+      const bar = (id) => `<div class="seg mini"><button data-move="up" aria-label="Alle hoch">${spIcon('up')}</button><button data-stop="*" aria-label="Alle stopp">${spIcon('stop', 16)}</button><button data-move="down" aria-label="Alle runter">${spIcon('down')}</button></div>`;
+      const top = inline ? (cfg.buttons === 'inline_slider' && this._slidable(ids).length ? `<div class="stack"><div class="fb"><h2>Alle</h2>${this._floorBar(all).match(/<input[^>]*>/)[0]}</div></div>` : '')
+        : cfg.buttons === 'floors'
         ? (selected.length ? `<div class="stack">${selected.map((f) => this._floorBar(f)).join('')}</div>` : '')
         : `<div class="all"><button class="up" data-move="up">${spIcon('up')} Alle hoch</button><button class="dn" data-move="down">${spIcon('down')} Alle runter</button></div>`;
       const gathered = cfg.floor_place === 'top';
       const bars = gathered && (cfg.floor_show === 'both' || (cfg.floor_show === 'open') === !!this._open)
         ? `<div class="stack">${selected.map((f) => this._floorBar(f)).join('')}</div>` : '';
-      const above = gathered ? (cfg.buttons === 'all' ? top : '') + bars : (this._open && cfg.buttons === 'floors' ? '' : top);
+      const above = gathered ? (cfg.buttons === 'floors' ? '' : top) + bars : (this._open && cfg.buttons === 'floors' ? '' : top);
       const pinned = !this._open && cfg.highlight_always ? cfg.highlight.filter((id) => d.covers[id]) : [];
       body = `<div class="head"><div class="orb">${spWindow(50)}</div><div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${moving ? `<b class="go">${moving} ${moving === 1 ? 'Rollladen fährt' : 'Rollläden fahren'} …</b>` : `${open} von ${ids.length} offen`}</i></div>
-          <button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin ? '' : 'disabled'}><s></s>Automatik${d.enabled ? '' : ' aus'}</button></div>` +
+          ${inline ? bar() : ''}<button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin ? '' : 'disabled'}><s></s>${inline ? 'Auto' : 'Automatik'}${d.enabled ? '' : ' aus'}</button></div>` +
         (ids.length ? above + (pinned.length ? this._grid(spSort(pinned, cfg.order)) : '') +
           `<button class="fold" data-fold aria-expanded="${this._open}"><span></span>Einzelne Fenster ${spIcon(this._open ? 'up' : 'down', 16)}<span></span></button>` +
           (this._open ? floors.map((f) => `<section class="fl">${gathered ? `<div class="fb"><h2>${spEsc(f.name)}</h2></div>` : this._floorBar(f)}${this._grid(f.ids)}</section>`).join('') : '')
@@ -421,7 +432,7 @@ class ShutterPlanCard extends HTMLElement {
       } catch (e) { fail(e); }
     });
     all('[data-move]', 'click', (el) => {
-      const floor = this._floors.find((f) => f.name === el.dataset.floor);
+      const floor = this._floors.find((f) => f.name === el.dataset.floor);  // none = all windows
       const rules = this._data.covers;
       const ids = this._targets(floor ? floor.ids : Object.keys(rules))
         .filter((id) => (el.dataset.move === 'up' ? spMorning(rules[id]) !== 'manual' && !(spMorning(rules[id]) === 'position' && this._pos(id) >= rules[id].morning_position) : rules[id].evening === 'close' || (rules[id].evening === 'position' && this._pos(id) > rules[id].position)));
@@ -429,14 +440,14 @@ class ShutterPlanCard extends HTMLElement {
       this._hass.callWS({ type: 'shutter_plan/move', direction: el.dataset.move, ...(floor ? { entities: floor.ids } : {}) }).catch(fail);
     });
     all('[data-stop]', 'click', (el) => {
-      const ids = this._floors.find((f) => f.name === el.dataset.stop).ids;
+      const ids = this._fl(el.dataset.stop).ids;
       this._sent(ids, 'stop');
       this._hass.callService('cover', 'stop_cover', { entity_id: ids });
     });
     all('[data-fslide]', 'input', (el) => { this._dragging = true; el.style.setProperty('--p', `${el.value}%`); });
     all('[data-fslide]', 'change', (el) => {
       this._dragging = false;
-      const ids = this._slidable(this._floors.find((f) => f.name === el.dataset.fslide).ids);
+      const ids = this._slidable(this._fl(el.dataset.fslide).ids);
       const pos = Number(el.value);
       this._hass.callService('cover', 'set_cover_position', { entity_id: ids, position: pos });
       ids.filter((id) => this._pos(id) !== pos).forEach((id) => this._sent([id], pos > this._pos(id) ? 'up' : 'down'));
@@ -463,7 +474,7 @@ ha-card.dk{background:radial-gradient(90% 40% at 0% 0%,#5B9BD54d,transparent 70%
 ha-card.lt{background:linear-gradient(170deg,#e4f1fd,#f6f7fb 45%)}
 button{border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px}
 button:disabled{opacity:.4;cursor:default}
-.head{display:flex;align-items:center;gap:10px}.orb{width:48px;height:48px;border-radius:16px;background:linear-gradient(145deg,#9AC1E455,#5B9BD522);display:flex;align-items:center;justify-content:center}
+.head{display:flex;align-items:center;gap:8px}.head .ti{flex:1;min-width:0}.head .seg.mini{flex:none;width:auto;margin:0;gap:2px}.head .seg.mini button{width:34px;height:34px;min-width:0;padding:0}.orb{width:48px;height:48px;border-radius:16px;background:linear-gradient(145deg,#9AC1E455,#5B9BD522);display:flex;align-items:center;justify-content:center}
 .orb .win{width:34px}.ti{flex:1;min-width:0}h1{margin:0;font-size:18px;line-height:1.2;font-weight:700;letter-spacing:-.3px}i{font-style:normal;font-size:11px;color:var(--mut)}
 .auto{border-radius:20px;padding:7px 12px;font-size:12px;font-weight:600;background:var(--seg);color:var(--mut)}.auto s{width:7px;height:7px;border-radius:7px;background:currentColor}
 .dk .auto.on{background:#C6E0B42e;color:#C6E0B4}.lt .auto.on{background:#C6E0B4;color:#17301a}.auto:disabled{opacity:1}
@@ -693,7 +704,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     return `<div class="card pad"><em>Titel</em><input type="text" data-title value="${spEsc(c.title)}">` +
       pick('columns', 'Fenster je Zeile', [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)])) +
       pick('controls', 'Direkt in der Kachel', [['both', 'Beides'], ['buttons', 'Knöpfe'], ['slider', 'Regler'], ['none', 'Keine']]) +
-      pick('buttons', 'Große Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk']]) +
+      pick('buttons', 'Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk'], ['inline', 'Kompakt'], ['inline_slider', 'Kompakt + Regler']]) +
       pick('floor_place', 'Etagenschalter', [['panel', 'In der Etage'], ['top', 'Oben gesammelt']]) +
       (c.floor_place === 'top' ? pick('floor_show', 'Oben sichtbar, wenn die Karte', [['closed', 'zu ist'], ['open', 'offen ist'], ['both', 'immer']]) : '') +
       (c.buttons === 'floors' || c.floor_place === 'top' ? '<em>Angezeigte Stockwerke</em>' : '') +

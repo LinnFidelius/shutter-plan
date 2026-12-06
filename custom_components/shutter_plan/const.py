@@ -1,7 +1,7 @@
 """Constants for Shutter Plan."""
 
 DOMAIN = "shutter_plan"
-VERSION = "0.10.3"
+VERSION = "0.10.4"
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
