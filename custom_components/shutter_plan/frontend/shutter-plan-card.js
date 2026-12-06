@@ -2,7 +2,7 @@
 const SP_DAYS = [['mon','Mo'],['tue','Di'],['wed','Mi'],['thu','Do'],['fri','Fr'],['sat','Sa'],['sun','So']];
 const SP_GROUPS = [['week','Mo bis Fr',['mon','tue','wed','thu','fri']],['end','Sa und So',['sat','sun']]];
 const SP_MODES = [['close','auto'],['midnight','zur Uhrzeit'],['position','nur bis %'],['manual','nur manuell']];
-const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', highlight_always: false };
+const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false };
 const SP_PART = { morning: ['06:00','08:00'], evening: ['17:00','22:00'] };
 const spEsc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -126,7 +126,7 @@ const SP_COLORS = ['#FFE8A2', '#FFC20D', '#FFFFCC', '#CC9900', '#EF8D4B', '#F8CB
 const spColor = (v) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : '#FFE8A2');
 const spHue = (h) => '#' + [0, 8, 4].map((n) => Math.round(255 * (0.75 - 0.25 * Math.max(-1, Math.min((n + h / 30) % 12 - 3, 9 - (n + h / 30) % 12, 1)))).toString(16).padStart(2, '0')).join('').toUpperCase();
 /* Buttons that move a shutter; stop is never guarded. */
-const SP_GUARDED = '[data-move], [data-svc]:not([data-svc="stop_cover"])';
+const SP_GUARDED = '[data-move], [data-auto], [data-svc]:not([data-svc="stop_cover"])';
 const spMorning = (c) => c.morning || (c.open ? 'auto' : 'manual');
 const spShort = (name) => name.replace(/^(Rollo|Rollladen)\s+/i, '');
 
@@ -367,7 +367,7 @@ class ShutterPlanCard extends HTMLElement {
     const root = this.shadowRoot;
     if (this._guarded) return;
     this._guarded = true;
-    const hit = (e) => e.target.closest?.(SP_GUARDED);
+    const hit = (e) => { const b = e.target.closest?.(SP_GUARDED); return b && (!b.hasAttribute('data-auto') || this._config.safety_auto) ? b : null; };
     const key = (btn) => JSON.stringify(btn.dataset);
     const armed = (btn) => this._armed?.key === key(btn) && Date.now() < this._armed.until;
     let timer = null, held = null, fired = false;
@@ -710,6 +710,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       (c.buttons === 'floors' || c.floor_place === 'top' ? '<em>Angezeigte Stockwerke</em>' : '') +
       (c.buttons === 'floors' || c.floor_place === 'top' ? floors.map((f) => this._switch(`data-floor="${spEsc(f.name)}"`, !spHidden(c, floors.map((x) => x.name)).includes(f.name), spEsc(f.name))).join('') : '') +
       pick('safety', `Schutz vor versehentlichem Antippen <button class="info" data-info aria-label="Erklärung" aria-expanded="${!!this._info}">i</button>`, [['off', 'Aus'], ['hold', 'Gedrückt halten'], ['double', 'Zweimal tippen'], ['either', 'Halten oder zweimal'], ['both', 'Tippen, dann halten']]).replace('class="chips"', 'class="chips wrap"') +
+      this._switch('data-safeauto', c.safety_auto, 'Schutz auch für den Automatik-Schalter') +
       (this._info ? '<p class="help">Gilt für alle Tasten, die einen Rollladen fahren. Stopp reagiert immer sofort.<br><b>Aus:</b> ein Tippen fährt.<br><b>Gedrückt halten:</b> Taste etwa eine halbe Sekunde halten, bis sie gefüllt ist.<br><b>Zweimal tippen:</b> erstes Tippen färbt die Taste gelb, ein zweites innerhalb von 2,5 Sekunden fährt.<br><b>Halten oder zweimal:</b> beides fährt, ein einzelnes kurzes Tippen nicht.<br><b>Tippen, dann halten:</b> strengster Schutz. Erst antippen (gelb), dann die gelbe Taste halten.</p>' : '') +
       this._switch('data-always', c.highlight_always, 'Hervorgehobene Fenster nicht mit einklappen') +
       `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
@@ -825,6 +826,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-split]', 'click', (el) => { const k = '_split_' + el.dataset.split; this[k] = !this[k]; this._render(); });
     q('[data-title]', 'change', (el) => this._set('title', el.value));
     q('[data-cfg]', 'click', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.dataset.v) : el.dataset.v));
+    q('[data-safeauto]', 'change', (el) => this._set('safety_auto', el.checked));
     q('[data-always]', 'change', (el) => this._set('highlight_always', el.checked));
     q('[data-info]', 'click', () => { this._info = !this._info; this._render(); });
     q('[data-colorfold]', 'click', () => { this._colorOpen = !this._colorOpen; this._render(); });
