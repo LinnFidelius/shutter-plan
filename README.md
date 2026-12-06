@@ -24,5 +24,12 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 ## Installation
 HACS, benutzerdefiniertes Repository (Typ Integration), danach unter Geräte & Dienste "Shutter Plan" hinzufügen.
 
+## Weitere Karten dieser Reihe
+
+- [Energiefluss Card](https://github.com/LinnFidelius/energiefluss-card): Energiefluss im SMA-Stil
+- [Server Card](https://github.com/LinnFidelius/server-card): Hypervisor und NAS auf einen Blick
+- [Room Climate Card](https://github.com/LinnFidelius/room-climate-card): Raumklima nach Stockwerken
+- [Smart-Home-Icons](https://github.com/LinnFidelius/smart-home-icons): Symbole im einheitlichen Stil
+
 ## Hinweis
 Frühe Version. Dieses Projekt wurde mit Claude (KI) erstellt. Rollläden ohne Hinderniserkennung nicht unbeaufsichtigt automatisch schließen; Nutzung auf eigenes Risiko.
