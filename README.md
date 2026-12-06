@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/banner-dark.svg">
+    <img src="assets/logo/banner.svg" alt="Shutter Plan" width="520">
+  </picture>
+</p>
+
 # Shutter Plan (Rollladen-Zeitplan)
 
 Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Regeln je Fenster, ohne Helfer und ohne YAML.
