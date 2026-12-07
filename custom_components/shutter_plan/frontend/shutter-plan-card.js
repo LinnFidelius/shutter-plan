@@ -2,8 +2,11 @@
 const SP_DAYS = [['mon','Mo'],['tue','Di'],['wed','Mi'],['thu','Do'],['fri','Fr'],['sat','Sa'],['sun','So']];
 const SP_GROUPS = [['week','Mo bis Fr',['mon','tue','wed','thu','fri']],['end','Sa und So',['sat','sun']]];
 const SP_MODES = [['close','auto'],['midnight','zur Uhrzeit'],['position','nur bis %'],['manual','nur manuell']];
-const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, fav_place: 'top', fav_on_closed: true, fav_on_open: true, fav_floor_keep: true, fav_star: false, popup_extras: false, floor_flow: false, floor_break: {}, floor_tone: 'alt' };
+const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, fav_place: 'top', fav_on_closed: true, fav_on_open: true, fav_floor_keep: true, fav_star: false, popup_extras: false, floor_flow: false, floor_break: {}, floor_order: [], floor_cols: {}, floor_color: {}, floor_tone: 'alt' };
 const SP_TONES = ['#9AC1E4', '#CCCCFF'];
+const SP_FLOOR_COLORS = [['Blau', '#9AC1E4'], ['Lila', '#CCCCFF'], ['Gelb', '#FFE8A2'], ['Grün', '#C6E0B4'], ['Rosa', '#FFCCFF'], ['Orange', '#F8CBAD'], ['Türkis', '#CCFFFF'], ['Grau', '#EDEDED']];
+/* Own floor order first (as saved), floors not listed keep their position after it. */
+const spOrder = (floors, order = []) => { const r = (f) => { const i = order.indexOf(f.name); return i < 0 ? order.length : i; }; return floors.map((f, i) => [f, i]).sort((a, b) => r(a[0]) - r(b[0]) || a[1] - b[1]).map((x) => x[0]); };
 const SP_PART = { morning: ['06:00','08:00'], evening: ['17:00','22:00'] };
 const spEsc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -365,7 +368,7 @@ class ShutterPlanCard extends HTMLElement {
     let body = '';
     if (d) {
       const ids = Object.keys(d.covers);
-      const floors = spByFloor(this._hass, ids, cfg.floor_of).map((f) => ({ ...f, ids: spSort(f.ids, cfg.order) }));
+      const floors = spOrder(spByFloor(this._hass, ids, cfg.floor_of).map((f) => ({ ...f, ids: spSort(f.ids, cfg.order) })), cfg.floor_order);
       const open = ids.filter((id) => this._pos(id) > 0).length;
       const moving = ids.filter((id) => this._moving(id)).length;
       const hidden = spHidden(cfg, floors.map((f) => f.name));
@@ -402,21 +405,31 @@ class ShutterPlanCard extends HTMLElement {
         const gap = cols > 4 ? 10 : 14;
         let n = 0, out = '';
         list.forEach(([f, ids, only], fi) => {
-          if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && n % cols) n += cols - (n % cols);
-          const fold = cfg.click_floor && !only, tone = cfg.floor_tone === 'same' ? '#8497B0' : SP_TONES[fi % SP_TONES.length];
+          const per = Number(cfg.floor_cols?.[f.name]) || 0, small = per > 0 && per < cols;
+          if (fi > 0 && (cfg.floor_break?.[f.name] === 'new' || small) && n % cols) n += cols - (n % cols);
+          const fold = cfg.click_floor && !only, tone = cfg.floor_color?.[f.name] || (cfg.floor_tone === 'same' ? '#8497B0' : SP_TONES[fi % SP_TONES.length]);
           const legend = (first) => `<span class="lg${first ? '' : ' again'}" ${fold && first ? `data-ffold="${spEsc(f.name)}"` : ''}>${spEsc(f.name)}${fold && first ? this._chev(f) : ''}</span>`;
           if (!ids.length) {
             out += `<div class="ff only" style="--t:${tone};grid-row:${Math.floor(n / cols) + 1};grid-column:${(n % cols) + 1}">${legend(true)}</div>`;
             n += 1;
             return;
           }
-          for (let i = 0; i < ids.length;) {
-            const at = n + i, row = Math.floor(at / cols) + 1, col = (at % cols) + 1, take = Math.min(ids.length - i, cols - (at % cols));
-            out += `<div class="ff" style="--t:${tone};grid-row:${row};grid-column:${col} / span ${take}">${legend(i === 0)}</div>`;
-            ids.slice(i, i + take).forEach((id, k) => { out += this._tile(id, `grid-row:${row};grid-column:${col + k}`); });
-            i += take;
+          /* One piece per row: [row, first column, number of windows]. A floor with its own row length starts a new row. */
+          const segs = [];
+          if (small) {
+            const row0 = Math.floor(n / cols), rows = Math.ceil(ids.length / per);
+            for (let r = 0; r < rows; r++) segs.push([row0 + r, 0, Math.min(per, ids.length - r * per)]);
+            n = (row0 + rows - 1) * cols + segs[rows - 1][2];
+          } else {
+            for (let i = 0; i < ids.length;) { const at = n + i, take = Math.min(ids.length - i, cols - (at % cols)); segs.push([Math.floor(at / cols), at % cols, take]); i += take; }
+            n += ids.length;
           }
-          n += ids.length;
+          let k = 0;
+          segs.forEach(([row, col, take], si) => {
+            out += `<div class="ff" style="--t:${tone};grid-row:${row + 1};grid-column:${col + 1} / span ${take}">${legend(si === 0)}</div>`;
+            ids.slice(k, k + take).forEach((id, m) => { out += this._tile(id, `grid-row:${row + 1};grid-column:${col + 1 + m}`); });
+            k += take;
+          });
         });
         return `<div class="flow" style="--g:${gap}px">${out}</div>`;
       };
@@ -737,7 +750,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     return !dev || !Object.values(this._hass.entities).some((e) => e.device_id === dev && e.entity_id?.startsWith('fan.'));
   }
   _floorsUsed() {
-    return spByFloor(this._hass, Object.keys(this._data.covers), this._config.floor_of).map((f) => ({ ...f, ids: spSort(f.ids, this._config.order || []) }));
+    return spOrder(spByFloor(this._hass, Object.keys(this._data.covers), this._config.floor_of).map((f) => ({ ...f, ids: spSort(f.ids, this._config.order || []) })), this._config.floor_order);
   }
   _chips(attr, current, options) {
     return `<div class="chips">${options.map(([v, t]) => `<button ${attr} data-v="${v}" class="${String(current) === String(v) ? 'sel' : ''}" aria-pressed="${String(current) === String(v)}">${t}</button>`).join('')}</div>`;
@@ -892,6 +905,9 @@ class ShutterPlanCardEditor extends HTMLElement {
       `<em>Popup <button class="info" data-pinfo aria-label="Erklärung" aria-expanded="${!!this._pinfo}">i</button></em>` +
       (this._pinfo ? '<p class="help">Tippst du ein Fenster an, erscheinen im Popup die Automation-Einstellungen nur für dieses Fenster: Morgens, Abends, Uhrzeit, Teilweise-Wert und Auslassen bei Alle- und Etagentasten. Änderungen gelten sofort. Wer das darf, bestimmt der Schalter Automatik-Schalter für alle Benutzer bedienbar: aus = nur Administratoren, an = alle Benutzer.</p>' : '') +
       this._switch('data-popupex', c.popup_extras, 'Automation-Extras im Popup einstellbar') +
+      `<button class="colorfold" data-advfold aria-expanded="${!!this._adv}"><span>Erweiterte Optionen für Etagen</span>${spIcon(this._adv ? 'up' : 'down', 16)}</button>` +
+      (this._adv ? floors.map((f, i) => `<div class="card pad"><strong>${spEsc(f.name)}</strong><em>Reihenfolge</em><div class="acts"><button data-forder="${spEsc(f.name)}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>Nach oben</button><button data-forder="${spEsc(f.name)}" data-dir="1" ${i === floors.length - 1 ? 'disabled' : ''}>Nach unten</button></div>` +
+        (c.floor_flow ? `<em>Fenster je Zeile</em>${this._chips(`data-fcols="${spEsc(f.name)}"`, c.floor_cols?.[f.name] || '', [['', 'Standard'], ...[1, 2, 3, 4, 5].filter((x) => x < c.columns).map((x) => [x, String(x)])])}<em>Farbe des Rahmens</em><div class="fsw">${[['', 'Standard'], ...SP_FLOOR_COLORS].map(([name, hex]) => `<button data-fcolor="${spEsc(f.name)}" data-v="${name ? hex : ''}" class="${(c.floor_color?.[f.name] || '') === (name ? hex : '') ? 'on' : ''}" ${name ? `style="background:${hex}"` : ''} aria-label="${name}">${name}</button>`).join('')}</div>` : '') + '</div>').join('') : '') +
       `<em>Favoriten <button class="info" data-favinfo aria-label="Erklärung" aria-expanded="${!!this._favinfo}">i</button></em>` +
       (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Du legst sie hier in der Liste fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern an der Kachel. Beides ist dasselbe und wirkt sofort für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Sterne anzeigen:</b> blendet an jeder Kachel einen Stern zum Setzen und Entfernen ein.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage. Ist die Karte zu, erscheinen nur die Etagen mit Favoriten.<br><b>Sichtbar:</b> wann Favoriten gezeigt werden: bei zugeklappter oder offener Karte, bei In der Etage auch bei zugeklappter Etage.</p>' : '') +
       this._switch('data-favstar', c.fav_star, 'Sterne an den Kacheln anzeigen') +
@@ -1016,6 +1032,15 @@ class ShutterPlanCardEditor extends HTMLElement {
       if (el.dataset.v === 'new') map[el.dataset.brk] = 'new'; else delete map[el.dataset.brk];
       this._set('floor_break', map);
     });
+    q('[data-advfold]', 'click', () => { this._adv = !this._adv; this._render(); });
+    q('[data-forder]', 'click', (el) => {
+      const names = this._floorsUsed().map((f) => f.name), i = names.indexOf(el.dataset.forder), j = i + Number(el.dataset.dir);
+      if (j < 0 || j >= names.length) return;
+      [names[i], names[j]] = [names[j], names[i]];
+      this._set('floor_order', names);
+    });
+    q('[data-fcols]', 'click', (el) => { const m = { ...(this._config.floor_cols || {}) }; if (el.dataset.v) m[el.dataset.fcols] = Number(el.dataset.v); else delete m[el.dataset.fcols]; this._set('floor_cols', m); });
+    q('[data-fcolor]', 'click', (el) => { const m = { ...(this._config.floor_color || {}) }; if (el.dataset.v) m[el.dataset.fcolor] = el.dataset.v; else delete m[el.dataset.fcolor]; this._set('floor_color', m); });
     q('[data-flow]', 'change', (el) => this._set('floor_flow', el.checked));
     q('[data-popupex]', 'change', (el) => this._set('popup_extras', el.checked));
     q('[data-finfo]', 'click', () => { this._finfo = !this._finfo; this._render(); });
@@ -1048,6 +1073,8 @@ const SP_EDIT_CSS = `
 :host{display:block;font-size:14px;color:var(--primary-text-color);--soft:rgba(128,128,128,.14)}
 button{font:inherit;color:inherit;border:0;background:var(--soft);border-radius:12px;padding:8px 10px;cursor:pointer}
 button.sel{background:#5B9BD5;color:#000;font-weight:600}
+button:disabled{opacity:.4;cursor:default}
+.fsw{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.fsw button{height:36px;padding:0;font-size:12px;color:#000}.fsw button:not([style]){color:inherit}.fsw button.on{box-shadow:0 0 0 3px var(--primary-text-color)}
 .tabs{display:grid;grid-template-columns:repeat(4,auto);gap:3px;padding:3px;background:var(--soft);border-radius:16px;margin-bottom:10px}
 .tabs button{background:none;padding:8px 2px;font-size:13px}.tabs button.sel{background:#5B9BD5}
 h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-text-color);margin:8px 2px}
