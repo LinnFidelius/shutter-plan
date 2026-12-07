@@ -2,7 +2,7 @@
 const SP_DAYS = [['mon','Mo'],['tue','Di'],['wed','Mi'],['thu','Do'],['fri','Fr'],['sat','Sa'],['sun','So']];
 const SP_GROUPS = [['week','Mo bis Fr',['mon','tue','wed','thu','fri']],['end','Sa und So',['sat','sun']]];
 const SP_MODES = [['close','auto'],['midnight','zur Uhrzeit'],['position','nur bis %'],['manual','nur manuell']];
-const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false };
+const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, favorites: [], fav_place: 'top', fav_show: 'both', fav_floor_keep: true, fav_star: false };
 const SP_PART = { morning: ['06:00','08:00'], evening: ['17:00','22:00'] };
 const spEsc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -188,6 +188,7 @@ const spIcon = (t, size = 18) => {
     down: '<path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>',
     stop: '<rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/>',
     moon: '<path d="M10 3a9 9 0 1 0 11 12A8 8 0 0 1 10 3z" fill="currentColor"/>',
+    star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
     hand: '<path d="M7 13V7a1.5 1.5 0 013 0V4a1.5 1.5 0 013 0v1a1.5 1.5 0 013 0v2a1.5 1.5 0 013 0v8a7 7 0 01-7 7c-3 0-5-2-8-7 1-2 2-1 3 0z" fill="currentColor"/>',
   }[t];
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24">${body}</svg>`;
@@ -203,6 +204,7 @@ class ShutterPlanCard extends HTMLElement {
       this._minH = Math.max(this._minH || 0, this.offsetHeight);
       this.style.minHeight = `${this._minH}px`;
     }
+    if (this._config?.title !== config?.title) this._lfs = this._shutS = undefined;
     this._config = { ...SP_DEFAULTS, ...config };
     if (this._open === undefined) {
       try { this._open = localStorage.getItem(this._openKey()) === '1'; } catch (e) { this._open = false; }
@@ -212,6 +214,17 @@ class ShutterPlanCard extends HTMLElement {
   /* Open or closed is remembered on this device only. */
   _openKey() { return `shutter-plan-open:${this._config.title}`; }
   getCardSize() { return this._open ? 10 : 3; }
+  /* Per-device extras: own stars and collapsed floors. */
+  _store(key) { try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  _keep(key, list) { try { localStorage.setItem(key, JSON.stringify(list)); } catch (e) { /* storage blocked */ } }
+  _lf() { return (this._lfs ??= this._store(`shutter-plan-favs:${this._config.title}`)); }
+  _shut() { return (this._shutS ??= this._store(`shutter-plan-floors:${this._config.title}`)); }
+  _favs() { return new Set([...(this._config.favorites || []), ...this._lf()].filter((id) => this._data?.covers[id])); }
+  _toggleOpen() {
+    this._open = !this._open;
+    try { localStorage.setItem(this._openKey(), this._open ? '1' : '0'); } catch (e) { /* storage blocked */ }
+    this._render();
+  }
 
   connectedCallback() {
     this._onData = (ev) => { this._data = spCache.data = ev.detail; this._render(); };
@@ -293,7 +306,9 @@ class ShutterPlanCard extends HTMLElement {
       : c.evening === 'manual' ? `<mark class="h" title="nur manuell">${spIcon('hand', 12)}</mark>` : '';
     const move = this._moving(id);
     const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>` : text;
-    return `<div class="tile ${this._config.highlight.includes(id) ? 'hl' : ''} ${move ? 'mv' : ''}">${mark}
+    const own = (this._config.favorites || []).includes(id), fav = own || this._lf().includes(id);
+    const star = this._config.fav_star ? `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="Favorit" ${own ? 'disabled title="Im Editor festgelegt"' : ''}>${spIcon('star', 13)}</button>` : '';
+    return `<div class="tile ${this._config.highlight.includes(id) ? 'hl' : ''} ${move ? 'mv' : ''}">${star}${mark}
       <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), spType(this._config, id, name))}</button>
       <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._config.controls)}</div></div>`;
   }
@@ -304,11 +319,12 @@ class ShutterPlanCard extends HTMLElement {
   }
   _fl(name) { return this._floors.find((f) => f.name === name) || { name, ids: Object.keys(this._data.covers) }; }
 
-  _floorBar(f) {
+  _chev(f) { return `<span class="chev">${spIcon(this._shut().includes(f.name) ? 'down' : 'up', 14)}</span>`; }
+  _floorBar(f, fold = false) {
     const n = spEsc(f.name), slide = this._slidable(f.ids);
     const avg = slide.length ? Math.round(slide.reduce((a, id) => a + this._pos(id), 0) / slide.length) : 0;
     const busy = f.ids.some((id) => this._moving(id));
-    return `<div class="fb ${busy ? 'busy' : ''}"><h2>${n}</h2>
+    return `<div class="fb ${busy ? 'busy' : ''}" ${fold ? `data-ffold="${n}"` : ''}><h2>${n}</h2>${fold ? this._chev(f) : ''}
       ${slide.length ? `<input class="sl" dir="rtl" type="range" min="0" max="100" value="${avg}" style="--p:${avg}%" data-fslide="${n}" aria-label="${n} Position">` : '<span class="gap"></span>'}<div class="seg">
         <button data-move="up" data-floor="${n}" aria-label="${n} hoch">${spIcon('up')}</button>
         <button data-stop="${n}" aria-label="${n} stopp">${spIcon('stop', 16)}</button>
@@ -323,6 +339,7 @@ class ShutterPlanCard extends HTMLElement {
     const root = this.shadowRoot, cfg = this._config, d = this._data;
     const dark = this._hass.themes?.darkMode ?? true;
     const cols = [1, 2, 3, 4, 5, 6].includes(Number(cfg.columns)) ? Number(cfg.columns) : 4;
+    const str = Math.max(0, Math.min(100, Number(cfg.highlight_strength ?? 50) || 0));
     let body = '';
     if (d) {
       const ids = Object.keys(d.covers);
@@ -343,11 +360,23 @@ class ShutterPlanCard extends HTMLElement {
         ? `<div class="stack">${selected.map((f) => this._floorBar(f)).join('')}</div>` : '';
       const above = gathered ? (cfg.buttons === 'floors' ? '' : top) + bars : (this._open && cfg.buttons === 'floors' ? '' : top);
       const pinned = !this._open && cfg.highlight_always ? cfg.highlight.filter((id) => d.covers[id]) : [];
-      body = `<div class="head"><div class="orb">${spWindow(50)}</div><div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${moving ? `<b class="go">${moving} ${moving === 1 ? 'Rollladen fährt' : 'Rollläden fahren'} …</b>` : `${open} von ${ids.length} offen`}</i></div>
+      /* Favorites: at the very top or first in their floor; shown when the card is closed, open or always. */
+      const favs = this._favs(), shut = this._shut();
+      const showFav = favs.size > 0 && (cfg.fav_show === 'both' || (cfg.fav_show === 'open') === !!this._open);
+      const favTop = showFav && cfg.fav_place !== 'floor' ? `<div class="favs">${this._grid(spSort([...favs], cfg.order))}</div>` : '';
+      const floorFav = showFav && cfg.fav_place === 'floor';
+      const section = (f, only) => {
+        const mine = f.ids.filter((id) => favs.has(id)), closed = shut.includes(f.name) && !only;
+        const ids = only ? mine : closed ? (floorFav && cfg.fav_floor_keep ? mine : []) : floorFav ? [...mine, ...f.ids.filter((id) => !favs.has(id))] : f.ids;
+        const bar = gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
+        return `<section class="fl">${bar}${ids.length ? this._grid(ids) : ''}</section>`;
+      };
+      const closedFavs = !this._open && floorFav ? floors.filter((f) => f.ids.some((id) => favs.has(id))).map((f) => section(f, true)).join('') : '';
+      body = `<div class="head ${cfg.click_head ? 'tap' : ''}" ${cfg.click_head ? 'data-hfold' : ''}><div class="orb">${spWindow(50)}</div><div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${moving ? `<b class="go">${moving} ${moving === 1 ? 'Rollladen fährt' : 'Rollläden fahren'} …</b>` : `${open} von ${ids.length} offen`}</i></div>
           ${inline ? bar() : ''}<button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin ? '' : 'disabled'}><s></s>${inline ? 'Auto' : 'Automatik'}${d.enabled ? '' : ' aus'}</button></div>` +
-        (ids.length ? above + (pinned.length ? this._grid(spSort(pinned, cfg.order)) : '') +
+        (ids.length ? above + favTop + (pinned.length ? this._grid(spSort(pinned, cfg.order)) : '') + closedFavs +
           `<button class="fold" data-fold aria-expanded="${this._open}"><span></span>Einzelne Fenster ${spIcon(this._open ? 'up' : 'down', 16)}<span></span></button>` +
-          (this._open ? floors.map((f) => `<section class="fl">${gathered ? `<div class="fb"><h2>${spEsc(f.name)}</h2></div>` : this._floorBar(f)}${this._grid(f.ids)}</section>`).join('') : '')
+          (this._open ? floors.map((f) => section(f, false)).join('') : '')
           : '<p class="empty">Noch keine Fenster. Karte bearbeiten und unter "Fenster" auswählen.</p>');
       this._floors = floors;
     }
@@ -357,7 +386,7 @@ class ShutterPlanCard extends HTMLElement {
       popup = `<div class="veil" data-close><div class="pop"><div class="ph"><b>${spEsc(spName(this._hass, id))}</b><button class="x" data-x aria-label="schließen">&times;</button></div>
         <div class="big">${spWindow(this._pos(id), spType(cfg, id, spName(this._hass, id)))}</div><div class="pc">${this._pos(id)} %</div>${this._controls(id, 'both')}</div></div>`;
     }
-    root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}${cols > 4 ? ' tight' : ''}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)}">
+    root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}${cols > 4 ? ' tight' : ''}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)};--hla:${Math.round(0.44 * str)}%;--hlb:${Math.round(0.1 * str)}%;--hlc:${Math.min(100, Math.round(1.5 * str))}%">
       ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}</ha-card>${popup ? `<div class="${dark ? 'dk' : 'lt'}">${popup}</div>` : ''}`;
     this._bind();
   }
@@ -420,9 +449,19 @@ class ShutterPlanCard extends HTMLElement {
     const upright = Number(this._config.columns) > 4 && this._config.controls === 'both';
     this.shadowRoot.querySelectorAll('input.sl').forEach((el) => (upright && el.closest('.tile') ? spUpright(el) : spSwipe(el)));
     all('input.sl', 'cancel', () => { this._dragging = false; });
-    all('[data-fold]', 'click', () => {
-      this._open = !this._open;
-      try { localStorage.setItem(this._openKey(), this._open ? '1' : '0'); } catch (e) { /* storage blocked */ }
+    all('[data-fold]', 'click', () => this._toggleOpen());
+    all('[data-hfold]', 'click', (el, e) => { if (!e.target.closest('button')) this._toggleOpen(); });
+    all('[data-ffold]', 'click', (el, e) => {
+      if (e.target.closest('button, input, .swipe, .vs')) return;
+      const n = el.dataset.ffold, list = this._shut(), next = list.includes(n) ? list.filter((x) => x !== n) : [...list, n];
+      this._shutS = next;
+      this._keep(`shutter-plan-floors:${this._config.title}`, next);
+      this._render();
+    });
+    all('[data-star]', 'click', (el) => {
+      const id = el.dataset.star, list = this._lf(), next = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+      this._lfs = next;
+      this._keep(`shutter-plan-favs:${this._config.title}`, next);
       this._render();
     });
     all('[data-auto]', 'click', async () => {
@@ -487,7 +526,9 @@ button:disabled{opacity:.4;cursor:default}
 h2{font-size:12px;margin:0;font-weight:700;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:96px;flex:none;background:none;color:var(--mut)}.fb .seg button{height:30px}.fb .sl{flex:1;min-width:40px;height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),#8888884d calc(100% - var(--p)))}
 .grid{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin-top:8px}.fb+.grid{margin-top:0}
 .tile{position:relative;box-sizing:border-box;width:calc((100% - (var(--cols) - 1) * 7px) / var(--cols));min-width:0;border-radius:18px;padding:6px 5px 5px;text-align:center;background:var(--tile);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px #0000001f}
-.tile.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) 22%,transparent),color-mix(in srgb,var(--hl) 5%,transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hl) 75%,transparent)}
+.tile.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) var(--hla,22%),transparent),color-mix(in srgb,var(--hl) var(--hlb,5%),transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hl) var(--hlc,75%),transparent)}
+.head.tap,.fb[data-ffold]{cursor:pointer}.chev{display:flex;flex:none;color:var(--mut)}.favs .grid{margin-top:10px}
+.star{position:absolute;left:3px;top:3px;z-index:1;width:22px;height:22px;color:var(--mut)}.star.on{color:#FFC20D}.star:not(.on) path{fill:none}.star:disabled{opacity:1}
 .stack{display:flex;flex-direction:column;gap:6px;margin-top:10px}.stack .fb{padding:4px 4px 4px 12px;border-radius:16px;background:var(--seg)}.stack h2{min-width:30%}
 button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}button.armed{background:#FFC20D!important;color:#000!important}
 button.holding{animation:sp-hold .6s linear forwards}@keyframes sp-hold{from{box-shadow:inset 0 0 0 0 #5B9BD5}to{box-shadow:inset 0 -48px 0 0 #5B9BD5aa}}
@@ -645,6 +686,7 @@ class ShutterPlanCardEditor extends HTMLElement {
         ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" dir="rtl" style="--p:${c.position ?? 20}%" data-pos="${id}"><output>${c.position ?? 20} %</output></div>` : ''}
         ${this._floorChips(id)}
         ${this._switch(`data-skip="${id}"`, c.skip_all, 'Bei Alle- und Etagentasten auslassen')}
+        ${this._switch(`data-fav="${id}"`, (this._config.favorites || []).includes(id), 'Favorit')}
         ${this._switch(`data-hl="${id}"`, hl, 'Auf der Karte hervorheben')}
         <em>Fenstertyp</em><div class="types">${Object.entries(SP_TYPES).map(([k, [label]]) => `<button data-type="${id}" data-v="${k}" class="${spType(this._config, id, name) === k ? 'sel' : ''}">${spWindow(70, k)}<span>${label}</span></button>`).join('')}</div>
         <div class="acts"><button data-step="-1" data-id="${id}">Nach vorne</button><button data-step="1" data-id="${id}">Nach hinten</button>
@@ -716,7 +758,14 @@ class ShutterPlanCardEditor extends HTMLElement {
       `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
       (this._colorOpen ? `<div class="swatches">${[...SP_COLORS, ...SP_COLORS_MORE].map((x) => `<button data-color="${x}" style="background:${x}" class="${spColor(c.highlight_color).toUpperCase() === x ? 'on' : ''}" aria-label="${x}"></button>`).join('')}</div>
       <em>Frei wählen</em><div class="range"><input class="hue" type="range" min="0" max="100" value="12" data-hue aria-label="Farbton"></div>
-      <div class="hex"><s style="background:${spColor(c.highlight_color)}"></s><input type="text" data-hex value="${spColor(c.highlight_color)}" maxlength="7" aria-label="Farbcode"></div>` : '') + '</div>';
+      <div class="hex"><s style="background:${spColor(c.highlight_color)}"></s><input type="text" data-hex value="${spColor(c.highlight_color)}" maxlength="7" aria-label="Farbcode"></div>` : '') +
+      `<em>Stärke der Hervorhebung</em><div class="range"><input type="range" min="0" max="100" value="${c.highlight_strength}" class="pos int" style="--p:${c.highlight_strength}%" data-hlstr aria-label="Stärke"><output>${c.highlight_strength} %</output></div>` +
+      this._switch('data-clickhead', c.click_head, 'Klick auf die Kachel oben klappt die Fenster auf und zu') +
+      this._switch('data-clickfloor', c.click_floor, 'Klick auf eine Etagenzeile klappt die Etage auf und zu') +
+      pick('fav_place', 'Favoriten (je Fenster im Reiter Fenster festlegen)', [['floor', 'In der Etage oben'], ['top', 'Ganz oben']]) +
+      pick('fav_show', 'Favoriten sichtbar, wenn die Karte', [['closed', 'zu ist'], ['open', 'offen ist'], ['both', 'immer']]) +
+      (c.fav_place === 'floor' ? this._switch('data-favkeep', c.fav_floor_keep, 'Favoriten bleiben sichtbar, wenn die Etage zugeklappt ist') : '') +
+      this._switch('data-favstar', c.fav_star, 'Stern an jeder Kachel zum Selbstmarkieren (gilt nur für dieses Gerät)') + '</div>';
   }
 
   _render() {
@@ -827,6 +876,13 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-title]', 'change', (el) => this._set('title', el.value));
     q('[data-cfg]', 'click', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.dataset.v) : el.dataset.v));
     q('[data-safeauto]', 'change', (el) => this._set('safety_auto', el.checked));
+    q('[data-clickhead]', 'change', (el) => this._set('click_head', el.checked));
+    q('[data-clickfloor]', 'change', (el) => this._set('click_floor', el.checked));
+    q('[data-favkeep]', 'change', (el) => this._set('fav_floor_keep', el.checked));
+    q('[data-favstar]', 'change', (el) => this._set('fav_star', el.checked));
+    q('[data-hlstr]', 'input', (el) => { el.style.setProperty('--p', `${el.value}%`); el.nextElementSibling.textContent = `${el.value} %`; });
+    q('[data-hlstr]', 'change', (el) => this._set('highlight_strength', Number(el.value)));
+    q('[data-fav]', 'change', (el) => { const f = (this._config.favorites || []).filter((x) => x !== el.dataset.fav); this._set('favorites', el.checked ? [...f, el.dataset.fav] : f); });
     q('[data-always]', 'change', (el) => this._set('highlight_always', el.checked));
     q('[data-info]', 'click', () => { this._info = !this._info; this._render(); });
     q('[data-colorfold]', 'click', () => { this._colorOpen = !this._colorOpen; this._render(); });
@@ -865,6 +921,7 @@ h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-tex
 .body{padding:0 12px 12px}em{display:block;font-style:normal;font-size:12px;color:var(--secondary-text-color);margin:10px 0 4px}
 .chips{display:flex;gap:4px}.chips button{flex:1;padding:8px 2px;font-size:13px}.chips.wrap{flex-wrap:wrap}.chips.wrap button{flex:none;padding:8px 12px}
 .range{display:flex;align-items:center;gap:10px;margin-top:8px}.range input{flex:1;accent-color:#5B9BD5}
+.range input.int{background:linear-gradient(90deg,#5B9BD5 var(--p),#8888884d var(--p))!important}
 .range input.pos{-webkit-appearance:none;appearance:none;height:14px;border-radius:7px;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),#8888884d calc(100% - var(--p)))}.pos::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:22px;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}.pos::-moz-range-thumb{width:10px;height:22px;border:0;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}output{width:48px;text-align:right}
 .sw{display:flex;align-items:center;gap:10px;padding:10px 0 2px;cursor:pointer}.sw span{flex:1}.sw input{position:absolute;opacity:0;width:0;height:0}
 .sw b{width:38px;height:22px;border-radius:22px;background:#80808066;position:relative;flex:none}.sw b::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:16px;background:#fff;transition:left .15s}

@@ -16,6 +16,9 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Anwesenheitsregel getrennt für morgens und abends: alle weg, jemand weg, jemand da, alle da oder immer
 - Je Fenster Knöpfe und Positionsregler, nach Stockwerken, 1 bis 6 je Zeile, einzelne hervorhebbar
 - Etagenschalter in der Etage oder oben gesammelt (sichtbar bei offener, geschlossener Karte oder immer)
+- Wahlweise Klick auf die Kopfkachel oder auf Etagenzeilen klappt auf und zu (Etagen merkt sich jedes Gerät)
+- Favoriten: ganz oben oder oben in der Etage, bei zugeklappter oder offener Karte; optional Stern an jeder Kachel
+- Stärke der Hervorhebung einstellbar
 - Optionaler Tastenschutz (halten, zweimal tippen, wahlweise eines davon oder beides nacheinander), frei wählbare Hervorhebungsfarbe
 - Beliebige cover-Entitäten per Suche hinzufügen
 - Alle Einstellungen im Karteneditor; nicht erkannte Fenster manuell hinzufügbar
