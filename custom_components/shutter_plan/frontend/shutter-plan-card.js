@@ -305,8 +305,8 @@ class ShutterPlanCard extends HTMLElement {
       : c.evening === 'manual' ? `<mark class="h" title="nur manuell">${spIcon('hand', 12)}</mark>` : '';
     const move = this._moving(id);
     const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>` : text;
-    const fav = !!c.favorite, admin = !!this._hass.user?.is_admin;
-    const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}" ${admin ? '' : 'disabled'}>${spIcon('star', 13)}</button>`;
+    const fav = !!c.favorite;
+    const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}" ${spIcon('star', 13)}</button>`;
     return `<div class="tile ${this._config.highlight.includes(id) ? 'hl' : ''} ${move ? 'mv' : ''}">${star}${mark}
       <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), spType(this._config, id, name))}</button>
       <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._config.controls)}</div></div>`;
@@ -372,7 +372,7 @@ class ShutterPlanCard extends HTMLElement {
       };
       const closedFavs = !this._open && floorFav ? floors.filter((f) => f.ids.some((id) => favs.has(id))).map((f) => section(f, true)).join('') : '';
       body = `<div class="head ${cfg.click_head ? 'tap' : ''}" ${cfg.click_head ? 'data-hfold' : ''}><div class="orb">${spWindow(50)}</div><div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${moving ? `<b class="go">${moving} ${moving === 1 ? 'Rollladen fährt' : 'Rollläden fahren'} …</b>` : `${open} von ${ids.length} offen`}</i></div>
-          ${inline ? bar() : ''}<button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin ? '' : 'disabled'}><s></s>${inline ? 'Auto' : 'Automatik'}${d.enabled ? '' : ' aus'}</button></div>` +
+          ${inline ? bar() : ''}<button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin || d.auto_everyone ? '' : 'disabled'}><s></s>${inline ? 'Auto' : 'Automatik'}${d.enabled ? '' : ' aus'}</button></div>` +
         (ids.length ? above + favTop + (pinned.length ? this._grid(spSort(pinned, cfg.order)) : '') + closedFavs +
           `<button class="fold" data-fold aria-expanded="${this._open}"><span></span>Einzelne Fenster ${spIcon(this._open ? 'up' : 'down', 16)}<span></span></button>` +
           (this._open ? floors.map((f) => section(f, false)).join('') : '')
@@ -458,16 +458,15 @@ class ShutterPlanCard extends HTMLElement {
       this._render();
     });
     all('[data-star]', 'click', async (el) => {
-      const id = el.dataset.star, covers = structuredClone(this._data.covers);
-      covers[id].favorite = !covers[id].favorite;
+      const id = el.dataset.star;
       try {
-        const data = await this._hass.callWS({ type: 'shutter_plan/save', covers });
+        const data = await this._hass.callWS({ type: 'shutter_plan/favorite', entity_id: id, favorite: !this._data.covers[id].favorite });
         window.dispatchEvent(new CustomEvent('shutter-plan-data', { detail: data }));
       } catch (e) { fail(e); }
     });
     all('[data-auto]', 'click', async () => {
       try {
-        const data = await this._hass.callWS({ type: 'shutter_plan/save', enabled: !this._data.enabled });
+        const data = await this._hass.callWS({ type: 'shutter_plan/auto', enabled: !this._data.enabled });
         window.dispatchEvent(new CustomEvent('shutter-plan-data', { detail: data }));
       } catch (e) { fail(e); }
     });
@@ -753,6 +752,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       (c.buttons === 'floors' || c.floor_place === 'top' ? floors.map((f) => this._switch(`data-floor="${spEsc(f.name)}"`, !spHidden(c, floors.map((x) => x.name)).includes(f.name), spEsc(f.name))).join('') : '') +
       pick('safety', `Schutz vor versehentlichem Antippen <button class="info" data-info aria-label="Erklärung" aria-expanded="${!!this._info}">i</button>`, [['off', 'Aus'], ['hold', 'Gedrückt halten'], ['double', 'Zweimal tippen'], ['either', 'Halten oder zweimal'], ['both', 'Tippen, dann halten']]).replace('class="chips"', 'class="chips wrap"') +
       this._switch('data-safeauto', c.safety_auto, 'Schutz auch für den Automatik-Schalter') +
+      this._switch('data-autoall', !!this._data.auto_everyone, 'Automatik-Schalter für alle Benutzer bedienbar (sonst nur Administratoren, wird sofort gespeichert)') +
       (this._info ? '<p class="help">Gilt für alle Tasten, die einen Rollladen fahren. Stopp reagiert immer sofort.<br><b>Aus:</b> ein Tippen fährt.<br><b>Gedrückt halten:</b> Taste etwa eine halbe Sekunde halten, bis sie gefüllt ist.<br><b>Zweimal tippen:</b> erstes Tippen färbt die Taste gelb, ein zweites innerhalb von 2,5 Sekunden fährt.<br><b>Halten oder zweimal:</b> beides fährt, ein einzelnes kurzes Tippen nicht.<br><b>Tippen, dann halten:</b> strengster Schutz. Erst antippen (gelb), dann die gelbe Taste halten.</p>' : '') +
       this._switch('data-always', c.highlight_always, 'Hervorgehobene Fenster nicht mit einklappen') +
       `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
@@ -763,7 +763,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       this._switch('data-clickhead', c.click_head, 'Klick auf die Kachel oben klappt die Fenster auf und zu') +
       this._switch('data-clickfloor', c.click_floor, 'Klick auf eine Etagenzeile klappt die Etage auf und zu') +
       `<em>Favoriten <button class="info" data-favinfo aria-label="Erklärung" aria-expanded="${!!this._favinfo}">i</button></em>` +
-      (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Du legst sie hier in der Liste fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern an der Kachel. Beides ist dasselbe und wirkt sofort für alle Geräte (Sterne antippen nur Administratoren).<br><b>Sterne anzeigen:</b> blendet an jeder Kachel einen Stern zum Setzen und Entfernen ein.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage. Ist die Karte zu, erscheinen nur die Etagen mit Favoriten.<br><b>Sichtbar:</b> wann Favoriten gezeigt werden: bei zugeklappter oder offener Karte, bei In der Etage auch bei zugeklappter Etage.</p>' : '') +
+      (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Du legst sie hier in der Liste fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern an der Kachel. Beides ist dasselbe und wirkt sofort für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Sterne anzeigen:</b> blendet an jeder Kachel einen Stern zum Setzen und Entfernen ein.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage. Ist die Karte zu, erscheinen nur die Etagen mit Favoriten.<br><b>Sichtbar:</b> wann Favoriten gezeigt werden: bei zugeklappter oder offener Karte, bei In der Etage auch bei zugeklappter Etage.</p>' : '') +
       this._switch('data-favstar', c.fav_star, 'Sterne an den Kacheln anzeigen') +
       pick('fav_place', 'Platz', [['floor', 'In der Etage oben'], ['top', 'Ganz oben']]) +
       '<em>Sichtbar</em>' + this._switch('data-favclosed', c.fav_on_closed, 'Wenn die Karte zu ist') + this._switch('data-favopen', c.fav_on_open, 'Wenn die Karte offen ist') +
@@ -882,6 +882,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-clickhead]', 'change', (el) => this._set('click_head', el.checked));
     q('[data-clickfloor]', 'change', (el) => this._set('click_floor', el.checked));
     q('[data-favkeep]', 'change', (el) => this._set('fav_floor_keep', el.checked));
+    q('[data-autoall]', 'change', (el) => this._save({ auto_everyone: el.checked }));
     q('[data-favstar]', 'change', (el) => this._set('fav_star', el.checked));
     q('[data-favclosed]', 'change', (el) => this._set('fav_on_closed', el.checked));
     q('[data-favopen]', 'change', (el) => this._set('fav_on_open', el.checked));

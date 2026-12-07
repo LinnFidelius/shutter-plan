@@ -19,6 +19,7 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Wahlweise Klick auf die Kopfkachel oder auf Etagenzeilen klappt auf und zu (Etagen merkt sich jedes Gerät)
 - Favoriten: Schalter im Editor oder (einschaltbarer) Stern an jeder Kachel, beides dasselbe und für alle Geräte; ganz oben oder oben in der Etage, bei zugeklappter oder offener Karte
 - Stärke der Hervorhebung einstellbar
+- Automatik-Schalter wahlweise nur für Administratoren oder für alle Benutzer
 - Optionaler Tastenschutz (halten, zweimal tippen, wahlweise eines davon oder beides nacheinander), frei wählbare Hervorhebungsfarbe
 - Beliebige cover-Entitäten per Suche hinzufügen
 - Alle Einstellungen im Karteneditor; nicht erkannte Fenster manuell hinzufügbar

@@ -56,7 +56,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             [StaticPathConfig(CARD_URL, str(path), False)]
         )
         add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
-        for command in (ws_get, ws_save, ws_move):
+        for command in (ws_get, ws_save, ws_move, ws_favorite, ws_auto):
             websocket_api.async_register_command(hass, command)
     hass.data[DOMAIN] = manager
     return True
@@ -87,6 +87,7 @@ async def ws_get(hass, connection, msg):
     {
         vol.Required("type"): f"{DOMAIN}/save",
         vol.Optional("enabled"): bool,
+        vol.Optional("auto_everyone"): bool,
         vol.Optional("persons"): [cv.entity_domain("person")],
         vol.Optional("when"): {vol.In(("morning", "evening")): vol.In(RULES)},
         vol.Optional("morning"): WEEK,
@@ -116,3 +117,39 @@ async def ws_move(hass, connection, msg):
     if manager := _manager(hass, connection, msg):
         await manager.async_move(msg["direction"], msg.get("entities"))
         connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/favorite",
+        vol.Required("entity_id"): cv.entity_domain("cover"),
+        vol.Required("favorite"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_favorite(hass, connection, msg):
+    """Mark or unmark a favorite; open to every user on purpose."""
+    if manager := _manager(hass, connection, msg):
+        covers = {k: dict(v) for k, v in manager.data["covers"].items()}
+        if msg["entity_id"] not in covers:
+            connection.send_error(msg["id"], "not_found", "Cover is not managed")
+            return
+        covers[msg["entity_id"]]["favorite"] = msg["favorite"]
+        await manager.async_save({"covers": covers})
+        connection.send_result(msg["id"], manager.data)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/auto", vol.Required("enabled"): bool}
+)
+@websocket_api.async_response
+async def ws_auto(hass, connection, msg):
+    """Switch the automation; non-admins only if the setting allows it."""
+    if manager := _manager(hass, connection, msg):
+        if not (connection.user.is_admin or manager.data.get("auto_everyone")):
+            connection.send_error(
+                msg["id"], "unauthorized", "Only administrators may switch the automation"
+            )
+            return
+        await manager.async_save({"enabled": msg["enabled"]})
+        connection.send_result(msg["id"], manager.data)

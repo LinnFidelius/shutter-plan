@@ -11,6 +11,7 @@ def default_data() -> dict:
     """Initial settings. Automation starts disabled on purpose."""
     return {
         "enabled": False,
+        "auto_everyone": False,
         "persons": [],
         "when": {"morning": "all_away", "evening": "all_away"},
         "morning": {d: ["06:00", "08:00"] for d in DAYS},
