@@ -229,6 +229,7 @@ class ShutterPlanCard extends HTMLElement {
     }
     if (this._config?.title !== config?.title) this._shutS = undefined;
     this._config = { ...SP_DEFAULTS, ...config };
+    if (this._config.safety === 'both') this._config.safety = 'either';
     if (this._open === undefined) {
       try { this._open = localStorage.getItem(this._openKey()) === '1'; } catch (e) { this._open = false; }
     }
@@ -317,7 +318,8 @@ class ShutterPlanCard extends HTMLElement {
     return (kind !== 'buttons' ? slider : '') + (kind !== 'slider' ? buttons : '');
   }
 
-  _tile(id, place = '') {
+  _cols() { const n = Number(this._config.columns); return [1, 2, 3, 4, 5, 6].includes(n) ? n : 4; }
+  _tile(id, place = '', k = this._cols()) {
     const c = this._data.covers[id];
     const s = this._hass.states[id];
     const name = spName(this._hass, id);
@@ -330,7 +332,7 @@ class ShutterPlanCard extends HTMLElement {
     const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>` : text;
     const fav = !!c.favorite;
     const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
-    return `<div class="tile ${this._config.highlight.includes(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}${mark}
+    return `<div class="tile ${k > 4 ? 'tight' : ''} ${this._config.highlight.includes(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}${mark}
       <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), spType(this._config, id, name))}</button>
       <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._config.controls)}</div></div>`;
   }
@@ -353,7 +355,7 @@ class ShutterPlanCard extends HTMLElement {
         <button data-move="down" data-floor="${n}" aria-label="${n} runter">${spIcon('down')}</button></div></div>`;
   }
 
-  _grid(ids) { return `<div class="grid">${ids.map((id) => this._tile(id)).join('')}</div>`; }
+  _grid(ids, k = this._cols()) { return `<div class="grid${k > 4 ? ' tg' : ''}" ${k !== this._cols() ? `style="--cols:${k}"` : ''}>${ids.map((id) => this._tile(id, '', k)).join('')}</div>`; }
 
   _render() {
     if (!this._hass || !this.shadowRoot || !this._config) return;
@@ -395,40 +397,40 @@ class ShutterPlanCard extends HTMLElement {
         const mine = f.ids.filter((id) => favs.has(id)), closed = shut.includes(f.name) && !only;
         return only ? mine : closed ? (floorFav && cfg.fav_floor_keep ? mine : []) : floorFav ? [...mine, ...f.ids.filter((id) => !favs.has(id))] : f.ids;
       };
+      const kOf = (name) => { const v = Number(cfg.floor_cols?.[name]); return v >= 1 && v <= 6 ? v : cols; };
       const section = (f, only) => {
-        const ids = idsOf(f, only);
+        const ids = idsOf(f, only), tint = cfg.floor_color?.[f.name];
         const bar = gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
-        return `<section class="fl">${bar}${ids.length ? this._grid(ids) : ''}</section>`;
+        return `<section class="fl${tint ? ' tint' : ''}" ${tint ? `style="--t:${tint}"` : ''}>${bar}${ids.length ? this._grid(ids, kOf(f.name)) : ''}</section>`;
       };
       /* Floors continue in one row; every floor keeps its own frame, one piece per row. */
+      /* 60 tracks per row: every floor has its own windows per row (1 to 6) and floors can share a row. */
       const flow = (list) => {
         const gap = cols > 4 ? 10 : 14;
-        let n = 0, out = '';
+        let row = 0, o = 0, out = '';
+        const room = (w) => { if (o + w > 60) { row += 1; o = 0; } };
         list.forEach(([f, ids, only], fi) => {
-          const per = Number(cfg.floor_cols?.[f.name]) || 0, small = per > 0 && per < cols;
-          if (fi > 0 && (cfg.floor_break?.[f.name] === 'new' || small) && n % cols) n += cols - (n % cols);
+          const k = kOf(f.name), w = 60 / k;
+          if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && o) { row += 1; o = 0; }
           const fold = cfg.click_floor && !only, tone = cfg.floor_color?.[f.name] || (cfg.floor_tone === 'same' ? '#8497B0' : SP_TONES[fi % SP_TONES.length]);
           const legend = (first) => `<span class="lg${first ? '' : ' again'}" ${fold && first ? `data-ffold="${spEsc(f.name)}"` : ''}>${spEsc(f.name)}${fold && first ? this._chev(f) : ''}</span>`;
           if (!ids.length) {
-            out += `<div class="ff only" style="--t:${tone};grid-row:${Math.floor(n / cols) + 1};grid-column:${(n % cols) + 1}">${legend(true)}</div>`;
-            n += 1;
+            const cw = 60 / cols;
+            room(cw);
+            out += `<div class="ff only" style="--t:${tone};grid-row:${row + 1};grid-column:${o + 1} / span ${cw}">${legend(true)}</div>`;
+            o += cw;
             return;
           }
-          /* One piece per row: [row, first column, number of windows]. A floor with its own row length starts a new row. */
           const segs = [];
-          if (small) {
-            const row0 = Math.floor(n / cols), rows = Math.ceil(ids.length / per);
-            for (let r = 0; r < rows; r++) segs.push([row0 + r, 0, Math.min(per, ids.length - r * per)]);
-            n = (row0 + rows - 1) * cols + segs[rows - 1][2];
-          } else {
-            for (let i = 0; i < ids.length;) { const at = n + i, take = Math.min(ids.length - i, cols - (at % cols)); segs.push([Math.floor(at / cols), at % cols, take]); i += take; }
-            n += ids.length;
-          }
-          let k = 0;
-          segs.forEach(([row, col, take], si) => {
-            out += `<div class="ff" style="--t:${tone};grid-row:${row + 1};grid-column:${col + 1} / span ${take}">${legend(si === 0)}</div>`;
-            ids.slice(k, k + take).forEach((id, m) => { out += this._tile(id, `grid-row:${row + 1};grid-column:${col + 1 + m}`); });
-            k += take;
+          ids.forEach((id) => {
+            room(w);
+            const last = segs[segs.length - 1];
+            if (last && last.row === row) { last.end = o + w; last.ids.push([id, o]); } else segs.push({ row, start: o, end: o + w, ids: [[id, o]] });
+            o += w;
+          });
+          segs.forEach((sg, si) => {
+            out += `<div class="ff" style="--t:${tone};grid-row:${sg.row + 1};grid-column:${sg.start + 1} / ${sg.end + 1}">${legend(si === 0)}</div>`;
+            sg.ids.forEach(([id, at]) => { out += this._tile(id, `grid-row:${sg.row + 1};grid-column:${at + 1} / span ${w}`, k); });
           });
         });
         return `<div class="flow" style="--g:${gap}px">${out}</div>`;
@@ -450,7 +452,7 @@ class ShutterPlanCard extends HTMLElement {
       popup = `<div class="veil" data-close><div class="pop${ex ? ' ex' : ''}"><div class="ph"><b>${spEsc(spName(this._hass, id))}</b><button class="x" data-x aria-label="schließen">&times;</button></div>
         <div class="big">${spWindow(this._pos(id), spType(cfg, id, spName(this._hass, id)))}</div><div class="pc">${this._pos(id)} %</div>${this._controls(id, 'both')}${ex ? this._extras(id) : ''}</div>${this._xw ? this._wheelPanel() : ''}</div>`;
     }
-    root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}${cols > 4 ? ' tight' : ''}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)};--hla:${Math.round(0.44 * str)}%;--hlb:${Math.round(0.1 * str)}%;--hlc:${Math.min(100, Math.round(1.5 * str))}%">
+    root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)};--hla:${Math.round(0.44 * str)}%;--hlb:${Math.round(0.1 * str)}%;--hlc:${Math.min(100, Math.round(1.5 * str))}%">
       ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}</ha-card>${popup ? `<div class="${dark ? 'dk' : 'lt'}">${popup}</div>` : ''}`;
     const pop = root.querySelector('.pop');
     if (pop && keepScroll) pop.scrollTop = keepScroll;
@@ -497,7 +499,7 @@ class ShutterPlanCard extends HTMLElement {
     const armed = (btn) => this._armed?.key === key(btn) && Date.now() < this._armed.until;
     let timer = null, held = null, fired = false;
     root.addEventListener('click', (e) => {
-      const btn = hit(e), mode = this._config.safety;
+      const btn = hit(e), mode = this._config.safety === 'both' ? 'either' : this._config.safety;
       if (!btn || mode === 'off' || btn._go || e.detail === 0) return;
       /* The click that follows a completed hold counts for nothing. */
       if (!fired && mode !== 'hold') {
@@ -517,9 +519,8 @@ class ShutterPlanCard extends HTMLElement {
     };
     root.addEventListener('pointerdown', (e) => {
       fired = false;
-      const btn = hit(e), mode = this._config.safety;
-      /* "both": the first tap arms the button, only then holding moves it. */
-      if (!btn || btn.disabled || !(mode === 'hold' || mode === 'either' || (mode === 'both' && armed(btn)))) return;
+      const btn = hit(e), mode = this._config.safety === 'both' ? 'either' : this._config.safety;
+      if (!btn || btn.disabled || !(mode === 'hold' || mode === 'either')) return;
       held = btn;
       this._dragging = true;
       btn.classList.add('holding');
@@ -542,8 +543,8 @@ class ShutterPlanCard extends HTMLElement {
     const all = (sel, ev, fn) => this.shadowRoot.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, (e) => fn(el, e)));
     const fail = (e) => { this._error = e.message || e.code; this._render(); };
     this._guard();
-    const upright = Number(this._config.columns) > 4 && this._config.controls === 'both';
-    this.shadowRoot.querySelectorAll('input.sl').forEach((el) => (upright && el.closest('.tile') ? spUpright(el) : spSwipe(el)));
+    const both = this._config.controls === 'both';
+    this.shadowRoot.querySelectorAll('input.sl').forEach((el) => (both && el.closest('.tile.tight') ? spUpright(el) : spSwipe(el)));
     all('input.sl', 'cancel', () => { this._dragging = false; });
     all('[data-fold]', 'click', () => this._toggleOpen());
     all('[data-hfold]', 'click', (el, e) => { if (!e.target.closest('button')) this._toggleOpen(); });
@@ -655,10 +656,10 @@ mark{position:absolute;right:5px;top:5px;display:flex;gap:2px;align-items:center
 mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;padding:2px 3px}
 .nm{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pc{font-size:10px;color:var(--mut);white-space:nowrap}
 .seg{display:flex;margin-top:5px;background:var(--seg);border-radius:12px;color:var(--ic)}.seg button{flex:1;height:34px;min-width:0}
-.ctl{display:contents}.tight .ctl{display:flex;gap:2px;align-items:stretch;justify-content:center;width:100%;margin-top:4px}.tight .ctl .seg{flex:1;min-width:0;margin:0}
+.ctl{display:contents}.tile.tight .ctl{display:flex;gap:2px;align-items:stretch;justify-content:center;width:100%;margin-top:4px}.tile.tight .ctl .seg{flex:1;min-width:0;margin:0}
 .vs input{display:none!important}.vs{user-select:none;-webkit-user-select:none;position:relative;flex:1;min-width:0;min-height:96px;touch-action:pan-y}.vs .tr{position:absolute;top:11px;bottom:11px;left:50%;width:8px;margin-left:-4px;border-radius:8px;background:var(--seg)}
 .vs i{position:absolute;left:0;right:0;top:0;height:calc(100% - var(--v));border-radius:8px;background:#5B9BD5}.vs b{position:absolute;left:50%;bottom:var(--v);width:20px;height:20px;margin:0 0 -10px -10px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008;touch-action:none;cursor:grab}.vs.on b{box-shadow:0 0 0 5px #5B9BD580}
-.tight .grid{gap:4px}.tight .tile{padding-left:2px;padding-right:2px;min-width:0}.tight .tile .seg{flex-direction:column;display:flex}.tight .nm,.tight .pc{font-size:10px}.tight .tile mark{font-size:8px;padding:1px 3px}
+.grid.tg{gap:4px}.tile.tight{padding-left:2px;padding-right:2px;min-width:0}.tile.tight .seg{flex-direction:column;display:flex}.tile.tight .nm,.tile.tight .pc{font-size:10px}.tile.tight mark{font-size:8px;padding:1px 3px}.fl.tint{background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent)}
 .swipe{display:block;touch-action:pan-y;cursor:pointer}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
 .sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),var(--seg) calc(100% - var(--p)))}
 .sl::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:16px;border-radius:4px;background:#fff;box-shadow:0 0 4px #0008}
@@ -669,13 +670,13 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .go{color:#5B9BD5;font-weight:700}button:active:not(:disabled){transform:scale(.94);filter:brightness(1.25)}
 .tile.mv{animation:sp-pulse 1.2s ease-in-out infinite}@keyframes sp-pulse{0%,100%{box-shadow:0 0 0 1px #5B9BD566}50%{box-shadow:0 0 0 3px #5B9BD5}}
 .empty,.err{font-size:13px;color:var(--mut)}.err{color:var(--error-color,#c00)}
-.flow{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));column-gap:var(--g,14px);row-gap:28px;margin-top:24px}
-.flow .tile{width:auto;z-index:1}
-.ff{position:relative;z-index:0;margin:calc(var(--g,14px) * -.28);border-radius:20px;background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent)}
+.flow{display:grid;grid-template-columns:repeat(60,minmax(0,1fr));column-gap:0;row-gap:28px;margin:24px calc(var(--g,14px) / -2) 0}
+.flow .tile{width:auto;z-index:1;margin:0 calc(var(--g,14px) / 2)}
+.ff{position:relative;z-index:0;margin:-4px calc(var(--g,14px) / 2 - 4px);border-radius:20px;background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent)}
 .lg{position:absolute;left:12px;top:-15px;z-index:2;max-width:calc(100% - 24px);display:flex;align-items:center;gap:4px;box-sizing:border-box;height:19px;padding:0 9px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dk .lg{background:color-mix(in srgb,var(--t) 38%,#15171d);color:#fff}.lt .lg{background:color-mix(in srgb,var(--t) 75%,#fff);color:#17202e}
 .lg.again{opacity:.65;font-weight:600}.lg[data-ffold]{cursor:pointer}
-.ff.only{align-self:start;margin:0}.ff.only .lg{position:static;height:34px;max-width:none;background:none!important;border-radius:20px;padding:0 10px;justify-content:center}
+.ff.only{align-self:start;margin:0 calc(var(--g,14px) / 2)}.ff.only .lg{position:static;height:34px;max-width:none;background:none!important;border-radius:20px;padding:0 10px;justify-content:center}
 .pop.ex{width:min(340px,94vw);max-height:88vh;overflow-y:auto;text-align:left;overscroll-behavior:contain}.pop.ex .big{display:flex;justify-content:center}.pop.ex .big .win{width:64px;height:84px}.pop.ex .pc{text-align:center}
 .xt em{display:block;font-style:normal;font-size:11px;color:var(--mut);margin:12px 0 4px}.xt em:first-child{margin-top:14px;font-weight:700;letter-spacing:.2px}
 .chips{display:flex;gap:4px}.chips button{flex:1;min-width:0;padding:8px 2px;font-size:12px;border-radius:12px;background:var(--seg)}.chips button.sel{background:#5B9BD5;color:#000;font-weight:600}
@@ -872,49 +873,78 @@ class ShutterPlanCardEditor extends HTMLElement {
       `<div class="card pad">${list.map((id) => this._switch(`data-person="${id}"`, this._data.persons.includes(id), spEsc(spName(this._hass, id)))).join('')}</div>`;
   }
 
+  _group(key, title, summary, body) {
+    this._grp ??= new Set(['karte']);
+    const open = this._grp.has(key);
+    return `<div class="card grp"><button class="gh" data-grp="${key}" aria-expanded="${open}"><span><strong>${title}</strong><small>${spEsc(summary)}</small></span>${spIcon(open ? 'up' : 'down', 16)}</button>${open ? `<div class="gb">${body}</div>` : ''}</div>`;
+  }
+
   _view() {
     const c = { ...SP_DEFAULTS, ...this._config };
+    if (c.safety === 'both') c.safety = 'either';
     const pick = (key, label, options) => `<em>${label}</em>${this._chips(`data-cfg="${key}"`, c[key], options)}`;
+    const info = (attr, open, text) => `<button class="info" ${attr} aria-label="Erklärung" aria-expanded="${!!open}">i</button>`;
     const floors = this._floorsUsed();
     const gathered = c.floor_place === 'top' || c.floor_flow;
-    return `<div class="card pad"><em>Titel</em><input type="text" data-title value="${spEsc(c.title)}">` +
+    const buttonsName = { all: 'Alle zusammen', floors: 'Je Stockwerk', inline: 'Kompakt', inline_slider: 'Kompakt + Regler' }[c.buttons];
+    const controlsName = { both: 'Knöpfe und Regler', buttons: 'Knöpfe', slider: 'Regler', none: 'ohne Bedienung' }[c.controls];
+    const favCount = Object.values(this._data.covers).filter((x) => x.favorite).length;
+
+    const karte = `<em>Titel</em><input type="text" data-title value="${spEsc(c.title)}">` +
       pick('columns', 'Fenster je Zeile', [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)])) +
-      pick('controls', 'Direkt in der Kachel', [['both', 'Beides'], ['buttons', 'Knöpfe'], ['slider', 'Regler'], ['none', 'Keine']]) +
-      pick('buttons', 'Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk'], ['inline', 'Kompakt'], ['inline_slider', 'Kompakt + Regler']]) +
+      this._switch('data-clickhead', c.click_head, 'Klick auf die Kopfzeile klappt die Fenster auf und zu');
+
+    const tasten = pick('buttons', 'Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk'], ['inline', 'Kompakt'], ['inline_slider', 'Kompakt + Regler']]) +
       (c.floor_flow ? '' : pick('floor_place', 'Etagenschalter', [['panel', 'In der Etage'], ['top', 'Oben gesammelt']])) +
       (gathered ? pick('floor_show', 'Oben sichtbar, wenn die Karte', [['closed', 'zu ist'], ['open', 'offen ist'], ['both', 'immer']]) : '') +
-      (c.buttons === 'floors' || gathered ? '<em>Angezeigte Stockwerke</em>' : '') +
-      (c.buttons === 'floors' || gathered ? floors.map((f) => this._switch(`data-floor="${spEsc(f.name)}"`, !spHidden(c, floors.map((x) => x.name)).includes(f.name), spEsc(f.name))).join('') : '') +
-      pick('safety', `Schutz vor versehentlichem Antippen <button class="info" data-info aria-label="Erklärung" aria-expanded="${!!this._info}">i</button>`, [['off', 'Aus'], ['hold', 'Gedrückt halten'], ['double', 'Zweimal tippen'], ['either', 'Halten oder zweimal'], ['both', 'Tippen, dann halten']]).replace('class="chips"', 'class="chips wrap"') +
-      this._switch('data-safeauto', c.safety_auto, 'Schutz auch für den Automatik-Schalter') +
-      this._switch('data-autoall', !!this._data.auto_everyone, 'Automatik-Schalter für alle Benutzer bedienbar (sonst nur Administratoren, wird sofort gespeichert)') +
-      (this._info ? '<p class="help">Gilt für alle Tasten, die einen Rollladen fahren. Stopp reagiert immer sofort.<br><b>Aus:</b> ein Tippen fährt.<br><b>Gedrückt halten:</b> Taste etwa eine halbe Sekunde halten, bis sie gefüllt ist.<br><b>Zweimal tippen:</b> erstes Tippen färbt die Taste gelb, ein zweites innerhalb von 2,5 Sekunden fährt.<br><b>Halten oder zweimal:</b> beides fährt, ein einzelnes kurzes Tippen nicht.<br><b>Tippen, dann halten:</b> strengster Schutz. Erst antippen (gelb), dann die gelbe Taste halten.</p>' : '') +
-      this._switch('data-always', c.highlight_always, 'Hervorgehobene Fenster nicht mit einklappen') +
+      (c.buttons === 'floors' || gathered ? '<em>Angezeigte Stockwerke</em>' + floors.map((f) => this._switch(`data-floor="${spEsc(f.name)}"`, !spHidden(c, floors.map((x) => x.name)).includes(f.name), spEsc(f.name))).join('') : '') +
+      pick('safety', `Schutz vor versehentlichem Antippen ${info('data-info', this._info)}`, [['off', 'Aus'], ['hold', 'Gedrückt halten'], ['double', 'Zweimal tippen'], ['either', 'Halten oder zweimal']]).replace('class="chips"', 'class="chips wrap"') +
+      (this._info ? '<p class="help">Gilt für alle Tasten, die einen Rollladen fahren. Stopp reagiert immer sofort.<br><b>Aus:</b> ein Tippen fährt.<br><b>Gedrückt halten:</b> Taste etwa eine halbe Sekunde halten, bis sie gefüllt ist.<br><b>Zweimal tippen:</b> erstes Tippen färbt die Taste gelb, ein zweites innerhalb von 2,5 Sekunden fährt.<br><b>Halten oder zweimal:</b> beides fährt, ein einzelnes kurzes Tippen nicht.</p>' : '') +
+      this._switch('data-safeauto', c.safety_auto, 'Schutz auch für den Automatik-Schalter');
+
+    const kacheln = pick('controls', 'Direkt in der Kachel', [['both', 'Beides'], ['buttons', 'Knöpfe'], ['slider', 'Regler'], ['none', 'Keine']]) +
+      `<em>Popup beim Antippen ${info('data-pinfo', this._pinfo)}</em>` +
+      (this._pinfo ? '<p class="help">Tippst du ein Fenster an, erscheinen im Popup die Automation-Einstellungen nur für dieses Fenster: Morgens, Abends, Uhrzeit, Teilweise-Wert und Auslassen bei Alle- und Etagentasten. Änderungen gelten sofort. Wer das darf, bestimmt der Schalter Automatik-Schalter unter Zugriff: aus = nur Administratoren, an = alle Benutzer.</p>' : '') +
+      this._switch('data-popupex', c.popup_extras, 'Automation-Extras im Popup einstellbar');
+
+    const hervor = this._switch('data-always', c.highlight_always, 'Hervorgehobene Fenster nicht mit einklappen') +
       `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
       (this._colorOpen ? `<div class="swatches">${[...SP_COLORS, ...SP_COLORS_MORE].map((x) => `<button data-color="${x}" style="background:${x}" class="${spColor(c.highlight_color).toUpperCase() === x ? 'on' : ''}" aria-label="${x}"></button>`).join('')}</div>
       <em>Frei wählen</em><div class="range"><input class="hue" type="range" min="0" max="100" value="12" data-hue aria-label="Farbton"></div>
       <div class="hex"><s style="background:${spColor(c.highlight_color)}"></s><input type="text" data-hex value="${spColor(c.highlight_color)}" maxlength="7" aria-label="Farbcode"></div>` : '') +
-      `<em>Stärke der Hervorhebung</em><div class="range"><input type="range" min="0" max="100" value="${c.highlight_strength}" class="pos int" style="--p:${c.highlight_strength}%" data-hlstr aria-label="Stärke"><output>${c.highlight_strength} %</output></div>` +
-      this._switch('data-clickhead', c.click_head, 'Klick auf die Kachel oben klappt die Fenster auf und zu') +
-      this._switch('data-clickfloor', c.click_floor, 'Klick auf eine Etagenzeile klappt die Etage auf und zu') +
-      `<em>Etagen <button class="info" data-finfo aria-label="Erklärung" aria-expanded="${!!this._finfo}">i</button></em>` +
-      (this._finfo ? '<p class="help">Fortlaufend: eine Etage beginnt nicht in einer neuen Zeile, sondern setzt die Reihe der vorigen fort. Jede Etage behält einen eigenen Rahmen mit ihrem Namen, auch wenn er mitten in der Zeile endet oder in der nächsten weitergeht. Die Etagentasten stehen dann oben gesammelt.<br><b>Wechselnd:</b> benachbarte Etagen haben abwechselnd andere Pastelltöne.<br><b>Einheitlich:</b> alle Rahmen im gleichen Ton.<br><b>Beginn der Etage:</b> je Etage wählbar, ob sie fortlaufend in der Reihe oder in einer neuen Zeile beginnt, z. B. wenn sie sonst nur das letzte Feld einer Zeile belegen würde.</p>' : '') +
+      `<em>Stärke der Hervorhebung</em><div class="range"><input type="range" min="0" max="100" value="${c.highlight_strength}" class="pos int" style="--p:${c.highlight_strength}%" data-hlstr aria-label="Stärke"><output>${c.highlight_strength} %</output></div>`;
+
+    const perFloor = floors.map((f, i) => {
+      const n = spEsc(f.name), col = c.floor_color?.[f.name] || '';
+      return `<div class="card pad"><strong>${n}</strong><em>Reihenfolge</em><div class="acts"><button data-forder="${n}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>Nach oben</button><button data-forder="${n}" data-dir="1" ${i === floors.length - 1 ? 'disabled' : ''}>Nach unten</button></div>` +
+        `<em>Fenster je Zeile</em>${this._chips(`data-fcols="${n}"`, c.floor_cols?.[f.name] || '', [['', 'Standard'], ...[1, 2, 3, 4, 5, 6].map((x) => [x, String(x)])])}` +
+        `<em>Farbe des Rahmens</em><div class="fsw">${[['Standard', ''], ...SP_FLOOR_COLORS].map(([name, hex]) => `<button data-fcolor="${n}" data-v="${hex}" class="${col === hex ? 'on' : ''}" ${hex ? `style="background:${hex}"` : ''} aria-label="${name}">${name}</button>`).join('')}</div>` +
+        (c.floor_flow && i > 0 ? `<em>Beginn</em>${this._chips(`data-brk="${n}"`, c.floor_break?.[f.name] === 'new' ? 'new' : 'cont', [['cont', 'Fortlaufend'], ['new', 'Neue Zeile']])}` : '') + '</div>';
+    }).join('');
+    const etagen = `<em>Anordnung ${info('data-finfo', this._finfo)}</em>` +
+      (this._finfo ? '<p class="help">Fortlaufend: eine Etage beginnt nicht in einer neuen Zeile, sondern setzt die Reihe der vorigen fort. Jede Etage behält einen eigenen Rahmen mit ihrem Namen, auch wenn er mitten in der Zeile endet oder in der nächsten weitergeht. Die Etagentasten stehen dann oben gesammelt.<br><b>Wechselnd:</b> benachbarte Etagen haben abwechselnd andere Pastelltöne.<br><b>Einheitlich:</b> alle Rahmen im gleichen Ton.<br><b>Je Etage anpassen:</b> Reihenfolge, Fenster je Zeile (1 bis 6, unabhängig vom Standard), Rahmenfarbe und bei fortlaufend, ob die Etage in der Reihe oder in einer neuen Zeile beginnt.</p>' : '') +
       this._switch('data-flow', c.floor_flow, 'Etagen fortlaufend in der Reihe') +
       (c.floor_flow ? pick('floor_tone', 'Farbe der Rahmen', [['alt', 'Wechselnd'], ['same', 'Einheitlich']]) : '') +
-      (c.floor_flow && floors.length > 1 ? '<em>Beginn der Etage</em>' + floors.slice(1).map((f) => `<em>${spEsc(f.name)}</em>${this._chips(`data-brk="${spEsc(f.name)}"`, c.floor_break?.[f.name] === 'new' ? 'new' : 'cont', [['cont', 'Fortlaufend'], ['new', 'Neue Zeile']])}`).join('') : '') +
-      `<em>Popup <button class="info" data-pinfo aria-label="Erklärung" aria-expanded="${!!this._pinfo}">i</button></em>` +
-      (this._pinfo ? '<p class="help">Tippst du ein Fenster an, erscheinen im Popup die Automation-Einstellungen nur für dieses Fenster: Morgens, Abends, Uhrzeit, Teilweise-Wert und Auslassen bei Alle- und Etagentasten. Änderungen gelten sofort. Wer das darf, bestimmt der Schalter Automatik-Schalter für alle Benutzer bedienbar: aus = nur Administratoren, an = alle Benutzer.</p>' : '') +
-      this._switch('data-popupex', c.popup_extras, 'Automation-Extras im Popup einstellbar') +
-      `<button class="colorfold" data-advfold aria-expanded="${!!this._adv}"><span>Erweiterte Optionen für Etagen</span>${spIcon(this._adv ? 'up' : 'down', 16)}</button>` +
-      (this._adv ? floors.map((f, i) => `<div class="card pad"><strong>${spEsc(f.name)}</strong><em>Reihenfolge</em><div class="acts"><button data-forder="${spEsc(f.name)}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>Nach oben</button><button data-forder="${spEsc(f.name)}" data-dir="1" ${i === floors.length - 1 ? 'disabled' : ''}>Nach unten</button></div>` +
-        (c.floor_flow ? `<em>Fenster je Zeile</em>${this._chips(`data-fcols="${spEsc(f.name)}"`, c.floor_cols?.[f.name] || '', [['', 'Standard'], ...[1, 2, 3, 4, 5].filter((x) => x < c.columns).map((x) => [x, String(x)])])}<em>Farbe des Rahmens</em><div class="fsw">${[['', 'Standard'], ...SP_FLOOR_COLORS].map(([name, hex]) => `<button data-fcolor="${spEsc(f.name)}" data-v="${name ? hex : ''}" class="${(c.floor_color?.[f.name] || '') === (name ? hex : '') ? 'on' : ''}" ${name ? `style="background:${hex}"` : ''} aria-label="${name}">${name}</button>`).join('')}</div>` : '') + '</div>').join('') : '') +
-      `<em>Favoriten <button class="info" data-favinfo aria-label="Erklärung" aria-expanded="${!!this._favinfo}">i</button></em>` +
+      this._switch('data-clickfloor', c.click_floor, 'Klick auf eine Etagenzeile klappt die Etage auf und zu') +
+      `<button class="colorfold" data-advfold aria-expanded="${!!this._adv}"><span>Je Etage anpassen</span>${spIcon(this._adv ? 'up' : 'down', 16)}</button>` + (this._adv ? perFloor : '');
+
+    const favoriten = `<em>Favoriten ${info('data-favinfo', this._favinfo)}</em>` +
       (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Du legst sie hier in der Liste fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern an der Kachel. Beides ist dasselbe und wirkt sofort für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Sterne anzeigen:</b> blendet an jeder Kachel einen Stern zum Setzen und Entfernen ein.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage. Ist die Karte zu, erscheinen nur die Etagen mit Favoriten.<br><b>Sichtbar:</b> wann Favoriten gezeigt werden: bei zugeklappter oder offener Karte, bei In der Etage auch bei zugeklappter Etage.</p>' : '') +
       this._switch('data-favstar', c.fav_star, 'Sterne an den Kacheln anzeigen') +
       pick('fav_place', 'Platz', [['floor', 'In der Etage oben'], ['top', 'Ganz oben']]) +
       '<em>Sichtbar</em>' + this._switch('data-favclosed', c.fav_on_closed, 'Wenn die Karte zu ist') + this._switch('data-favopen', c.fav_on_open, 'Wenn die Karte offen ist') +
       (c.fav_place === 'floor' ? this._switch('data-favkeep', c.fav_floor_keep, 'Wenn die Etage zugeklappt ist') : '') +
-      '<em>Favorit sind</em>' + floors.map((f) => f.ids.map((id) => this._switch(`data-fav="${id}"`, !!this._data.covers[id].favorite, spEsc(spShort(spName(this._hass, id))))).join('')).join('') + '</div>';
+      '<em>Favorit sind</em>' + floors.map((f) => f.ids.map((id) => this._switch(`data-fav="${id}"`, !!this._data.covers[id].favorite, spEsc(spShort(spName(this._hass, id))))).join('')).join('');
+
+    const zugriff = this._switch('data-autoall', !!this._data.auto_everyone, 'Automatik-Schalter und Popup-Extras für alle Benutzer bedienbar (sonst nur Administratoren, wird sofort gespeichert)');
+
+    return this._group('karte', 'Karte', `${c.columns} Fenster je Zeile`, karte) +
+      this._group('tasten', 'Tasten und Schutz', `${buttonsName}, Schutz ${c.safety === 'off' ? 'aus' : 'an'}`, tasten) +
+      this._group('kacheln', 'Kacheln und Popup', `${controlsName}, Popup-Extras ${c.popup_extras ? 'an' : 'aus'}`, kacheln) +
+      this._group('hervor', 'Hervorhebung', `Stärke ${c.highlight_strength} %`, hervor) +
+      this._group('etagen', 'Etagen', c.floor_flow ? 'fortlaufend in der Reihe' : 'je Etage getrennt', etagen) +
+      this._group('favoriten', 'Favoriten', favCount ? `${favCount} gesetzt` : 'keine gesetzt', favoriten) +
+      this._group('zugriff', 'Zugriff', this._data.auto_everyone ? 'alle Benutzer' : 'nur Administratoren', zugriff);
   }
 
   _render() {
@@ -1032,6 +1062,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       if (el.dataset.v === 'new') map[el.dataset.brk] = 'new'; else delete map[el.dataset.brk];
       this._set('floor_break', map);
     });
+    q('[data-grp]', 'click', (el) => { const g = (this._grp ??= new Set(['karte'])); if (g.has(el.dataset.grp)) g.delete(el.dataset.grp); else g.add(el.dataset.grp); this._render(); });
     q('[data-advfold]', 'click', () => { this._adv = !this._adv; this._render(); });
     q('[data-forder]', 'click', (el) => {
       const names = this._floorsUsed().map((f) => f.name), i = names.indexOf(el.dataset.forder), j = i + Number(el.dataset.dir);
@@ -1074,6 +1105,7 @@ const SP_EDIT_CSS = `
 button{font:inherit;color:inherit;border:0;background:var(--soft);border-radius:12px;padding:8px 10px;cursor:pointer}
 button.sel{background:#5B9BD5;color:#000;font-weight:600}
 button:disabled{opacity:.4;cursor:default}
+.grp{margin-bottom:8px}.gh{width:100%;display:flex;align-items:center;gap:10px;background:none;text-align:left;padding:12px;border-radius:0}.gh span{flex:1;min-width:0;display:flex;flex-direction:column}.gh strong{font-size:14px}.gb{padding:0 12px 12px}.gb>em:first-child{margin-top:0}.gb .card.pad{background:rgba(128,128,128,.1);margin-top:8px}
 .fsw{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.fsw button{height:36px;padding:0;font-size:12px;color:#000}.fsw button:not([style]){color:inherit}.fsw button.on{box-shadow:0 0 0 3px var(--primary-text-color)}
 .tabs{display:grid;grid-template-columns:repeat(4,auto);gap:3px;padding:3px;background:var(--soft);border-radius:16px;margin-bottom:10px}
 .tabs button{background:none;padding:8px 2px;font-size:13px}.tabs button.sel{background:#5B9BD5}
