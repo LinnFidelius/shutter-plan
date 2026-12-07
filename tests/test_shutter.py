@@ -135,3 +135,11 @@ def test_presence_rules():
     assert logic.presence_ok([], "all_home")
     assert not logic.presence_ok(["unknown"], "any_home")
     assert not logic.presence_ok(["unknown"], "any_away")
+
+
+def test_apply_extras_keeps_open_in_step():
+    cfg = {"open": True, "evening": "close"}
+    new = logic.apply_extras(cfg, {"morning": "manual", "skip_all": True})
+    assert new["open"] is False and new["skip_all"] is True and new["evening"] == "close"
+    assert cfg == {"open": True, "evening": "close"}
+    assert logic.apply_extras(cfg, {"evening": "position", "position": 30})["open"] is True

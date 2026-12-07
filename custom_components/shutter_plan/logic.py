@@ -128,3 +128,14 @@ def plan(covers: dict, action: str) -> dict:
         elif mode == "position":
             result["position"][entity_id] = int(cfg.get("position", 20))
     return result
+
+
+def apply_extras(cfg: dict, changes: dict) -> dict:
+    """New settings of one cover after a change from the card popup.
+
+    'open' only mirrors the morning rule for older settings, so keep it in step.
+    """
+    new = {**cfg, **changes}
+    if "morning" in changes:
+        new["open"] = changes["morning"] != "manual"
+    return new

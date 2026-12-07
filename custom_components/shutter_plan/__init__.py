@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 
 from .const import CARD_URL, DAYS, DOMAIN, MODES, MORNING_MODES, RULES, VERSION
+from . import logic
 from .manager import ShutterPlan
 
 
@@ -46,6 +47,19 @@ COVER = vol.Schema(
 )
 
 
+EXTRAS = vol.Schema(
+    {
+        vol.Optional("morning"): vol.In(MORNING_MODES),
+        vol.Optional("morning_time"): CLOCK,
+        vol.Optional("morning_position"): vol.All(int, vol.Range(0, 100)),
+        vol.Optional("evening"): vol.In(MODES),
+        vol.Optional("time"): CLOCK,
+        vol.Optional("position"): vol.All(int, vol.Range(0, 100)),
+        vol.Optional("skip_all"): bool,
+    }
+)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     manager = ShutterPlan(hass)
     await manager.async_start()
@@ -56,7 +70,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             [StaticPathConfig(CARD_URL, str(path), False)]
         )
         add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
-        for command in (ws_get, ws_save, ws_move, ws_favorite, ws_auto):
+        for command in (ws_get, ws_save, ws_move, ws_favorite, ws_auto, ws_cover):
             websocket_api.async_register_command(hass, command)
     hass.data[DOMAIN] = manager
     return True
@@ -152,4 +166,32 @@ async def ws_auto(hass, connection, msg):
             )
             return
         await manager.async_save({"enabled": msg["enabled"]})
+        connection.send_result(msg["id"], manager.data)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/cover",
+        vol.Required("entity_id"): cv.entity_domain("cover"),
+        vol.Required("changes"): EXTRAS,
+    }
+)
+@websocket_api.async_response
+async def ws_cover(hass, connection, msg):
+    """Change the automation extras of one cover from the card popup.
+
+    Same permission as the automation switch: administrators, or everyone if allowed.
+    """
+    if manager := _manager(hass, connection, msg):
+        if not (connection.user.is_admin or manager.data.get("auto_everyone")):
+            connection.send_error(
+                msg["id"], "unauthorized", "Only administrators may change these settings"
+            )
+            return
+        covers = {k: dict(v) for k, v in manager.data["covers"].items()}
+        if msg["entity_id"] not in covers:
+            connection.send_error(msg["id"], "not_found", "Cover is not managed")
+            return
+        covers[msg["entity_id"]] = logic.apply_extras(covers[msg["entity_id"]], msg["changes"])
+        await manager.async_save({"covers": covers})
         connection.send_result(msg["id"], manager.data)
