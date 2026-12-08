@@ -491,9 +491,9 @@ class ShutterPlanCard extends HTMLElement {
             const rad = [sg.up && sg.start === sg.up[0] ? 0 : 20, sg.up && sg.end === sg.up[1] ? 0 : 20, sg.down && sg.end === sg.down[1] ? 0 : 20, sg.down && sg.start === sg.down[0] ? 0 : 20];
             const pts = ['0 0'], r1 = R - 1;
             /* The notch (1px: just the edge line) widens by the rounding on a side where the shape steps. */
-            if (sg.up) { const xs = px(sg.up[0], sg.start, sg.end, false, sg.start < sg.up[0] ? -r1 : 0), xe = px(sg.up[1], sg.start, sg.end, true, sg.end > sg.up[1] ? r1 : 0); pts.push(`${xs} 0`, `${xs} 1px`, `${xe} 1px`, `${xe} 0`); }
+            if (sg.up) { const xs = px(sg.up[0], sg.start, sg.end, false, sg.start < sg.up[0] ? -r1 : 0), xe = px(sg.up[1], sg.start, sg.end, true, sg.end > sg.up[1] ? r1 : 0); pts.push(`${xs} 0`, `${xs} 2px`, `${xe} 2px`, `${xe} 0`); }
             pts.push('100% 0', '100% 100%');
-            if (sg.down) { const xs = px(sg.down[0], sg.start, sg.end, false, sg.start < sg.down[0] ? -r1 : 0), xe = px(sg.down[1], sg.start, sg.end, true, sg.end > sg.down[1] ? r1 : 0); pts.push(`${xe} 100%`, `${xe} calc(100% - 1px)`, `${xs} calc(100% - 1px)`, `${xs} 100%`); }
+            if (sg.down) { const xs = px(sg.down[0], sg.start, sg.end, false, sg.start < sg.down[0] ? -r1 : 0), xe = px(sg.down[1], sg.start, sg.end, true, sg.end > sg.down[1] ? r1 : 0); pts.push(`${xe} 100%`, `${xe} calc(100% - 2px)`, `${xs} calc(100% - 2px)`, `${xs} 100%`); }
             pts.push('0 100%');
             sg.style = `--t:${tone};grid-row:${sg.row + 1};grid-column:${sg.start + 1} / ${sg.end + 1}` + (sg.up || sg.down ? `;--r:${rad.map((x) => `${x}px`).join(' ')};--clip:polygon(${pts.join(',')})` : '');
           });
@@ -761,15 +761,17 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .flow{display:grid;grid-template-columns:repeat(60,minmax(0,1fr));column-gap:0;row-gap:28px;margin:24px calc(var(--g,14px) / -2) 0}
 .flow .tile{width:auto;z-index:1;margin:0 calc(var(--g,14px) / 2)}
 .ff{position:relative;z-index:0;margin:-4px calc(var(--g,14px) / 2 - 4px)}
-.ff::before{content:"";position:absolute;inset:0;border-radius:var(--r,20px);background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent);clip-path:var(--clip,none);pointer-events:none}
-.ff.br{align-self:start;height:22px;margin-top:-25px;margin-bottom:0}
+.ff::before,.ff::after{content:"";position:absolute;inset:0;border-radius:var(--r,20px);pointer-events:none}
+.ff::before{background:color-mix(in srgb,var(--t) 14%,transparent)}
+.ff::after{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent);clip-path:var(--clip,none)}
+.ff.br{align-self:start;height:20px;margin-top:-24px;margin-bottom:0}
 .fi{position:absolute;width:16px;height:16px;pointer-events:none}
 .fi.tl,.fi.bl{left:-15px}.fi.tr,.fi.br{right:-15px}.fi.tl,.fi.tr{top:0}.fi.bl,.fi.br{bottom:0}
 .fi.tl{background:radial-gradient(circle at 0 100%,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
 .fi.tr{background:radial-gradient(circle at 100% 100%,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
 .fi.bl{background:radial-gradient(circle at 0 0,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
 .fi.br{background:radial-gradient(circle at 100% 0,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
-.ff.br{--lc:color-mix(in srgb,var(--t) 55%,transparent);--lf:color-mix(in srgb,var(--t) 14%,transparent)}.ff.br::before{border-radius:0;box-shadow:inset 1px 0 0 color-mix(in srgb,var(--t) 55%,transparent),inset -1px 0 0 color-mix(in srgb,var(--t) 55%,transparent)}
+.ff.br{--lc:color-mix(in srgb,var(--t) 55%,transparent);--lf:color-mix(in srgb,var(--t) 14%,transparent)}.ff.br::before{border-radius:0}.ff.br::after{border-radius:0;clip-path:none;box-shadow:inset 1px 0 0 color-mix(in srgb,var(--t) 55%,transparent),inset -1px 0 0 color-mix(in srgb,var(--t) 55%,transparent)}
 .lg{position:absolute;left:12px;top:-15px;z-index:2;max-width:calc(100% - 24px);display:flex;align-items:center;gap:4px;box-sizing:border-box;height:19px;padding:0 9px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dk .lg{background:color-mix(in srgb,var(--t) 38%,#15171d);color:#fff}.lt .lg{background:color-mix(in srgb,var(--t) 75%,#fff);color:#17202e}
 .lg.again{opacity:.65;font-weight:600}.lg[data-ffold]{cursor:pointer}
