@@ -421,8 +421,8 @@ class ShutterPlanCard extends HTMLElement {
     const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
     return `<div class="fr ${kind === 'both' ? 'b' : kind === 'slider' ? 's' : ''} ${this._config.highlight.includes(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}<button class="fn" data-pic="${id}" title="${spEsc(name)}">${spEsc(spShort(name))}</button><span class="st">${status}</span>${this._controls(id, kind)}</div>`;
   }
-  /* Rows per line follow "Fenster je Zeile", at most two: one line has to stay readable. */
-  _frs(ids, k = this._cols()) { return `<div class="frs" style="--n:${Math.min(k, 2)}">${ids.map((id) => this._flat(id)).join('')}</div>`; }
+  /* Flat rows only for one or two windows per line; from three on the tiles stay as before. */
+  _frs(ids, k = this._cols()) { return `<div class="frs" style="--n:${k}">${ids.map((id) => this._flat(id)).join('')}</div>`; }
 
   /* Covers the floor slider may move: position support, not marked "nur manuell". */
   _slidable(ids) {
@@ -479,7 +479,7 @@ class ShutterPlanCard extends HTMLElement {
       const favs = this._favs(), shut = this._shut();
       const showFav = favs.size > 0 && (this._open ? cfg.fav_on_open : cfg.fav_on_closed);
       const pinned = !this._open && cfg.highlight_always ? cfg.highlight.filter((id) => d.covers[id] && !(showFav && favs.has(id))) : [];
-      const favTop = showFav && cfg.fav_place !== 'floor' ? `<div class="favs">${this._open ? this._grid(spSort([...favs], cfg.order)) : this._frs(spSort([...favs], cfg.order))}</div>` : '';
+      const favTop = showFav && cfg.fav_place !== 'floor' ? `<div class="favs">${this._open || cols > 2 ? this._grid(spSort([...favs], cfg.order)) : this._frs(spSort([...favs], cfg.order))}</div>` : '';
       const floorFav = showFav && cfg.fav_place === 'floor';
       const idsOf = (f, only) => {
         const mine = f.ids.filter((id) => favs.has(id)), closed = shut.includes(f.name) && !only;
@@ -487,7 +487,7 @@ class ShutterPlanCard extends HTMLElement {
       };
       const kOf = (name) => { const v = Number(cfg.floor_cols?.[name]); return v >= 1 && v <= 6 ? v : cols; };
       const section = (f, only) => {
-        const ids = idsOf(f, only), tint = cfg.floor_color?.[f.name], flat = only || (floorFav && cfg.fav_floor_keep && shut.includes(f.name));
+        const ids = idsOf(f, only), tint = cfg.floor_color?.[f.name], flat = (only || (floorFav && cfg.fav_floor_keep && shut.includes(f.name))) && kOf(f.name) <= 2;
         const bar = gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
         return `<section class="fl${tint ? ' tint' : ''}" ${tint ? `style="--t:${tint}"` : ''}>${bar}${ids.length ? (flat ? this._frs(ids, kOf(f.name)) : this._grid(ids, kOf(f.name))) : ''}</section>`;
       };
@@ -501,8 +501,8 @@ class ShutterPlanCard extends HTMLElement {
         const nextRow = () => { row += 1; o = 0; lim = 60; };
         const room = (w) => { if (o + w > lim) nextRow(); };
         list.forEach(([f, ids, only], fi) => {
-          const flat = only || (floorFav && cfg.fav_floor_keep && shut.includes(f.name));
-          const k = flat ? Math.min(kOf(f.name), 2) : kOf(f.name), w = 60 / k;
+          const k = kOf(f.name), w = 60 / k;
+          const flat = (only || (floorFav && cfg.fav_floor_keep && shut.includes(f.name))) && k <= 2;
           if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && (o || lim < 60)) nextRow();
           const fold = cfg.click_floor && !only, tone = cfg.floor_color?.[f.name] || (cfg.floor_tone === 'same' ? '#8497B0' : SP_TONES[fi % SP_TONES.length]);
           const legend = (first) => `<span class="lg${first ? '' : ' again'}" ${fold && first ? `data-ffold="${spEsc(f.name)}"` : ''}>${spEsc(f.name)}${fold && first ? this._chev(f) : ''}</span>`;
@@ -560,7 +560,7 @@ class ShutterPlanCard extends HTMLElement {
         ? (flowOn ? flow(floors.filter((f) => f.ids.some((id) => favs.has(id))).map((f) => [f, idsOf(f, true), true])) : floors.filter((f) => f.ids.some((id) => favs.has(id))).map((f) => section(f, true)).join('')) : '';
       body = `<div class="head ${cfg.click_head ? 'tap' : ''}" ${cfg.click_head ? 'data-hfold' : ''}><div class="orb">${spWindow(50)}</div><div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${moving ? `<b class="go">${moving} ${moving === 1 ? 'Rollladen fährt' : 'Rollläden fahren'} …</b>` : `${open} von ${ids.length} offen`}</i></div>
           ${inline ? bar() : ''}<button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin || d.auto_everyone ? '' : 'disabled'}><s></s>${inline ? 'Auto' : 'Automatik'}${d.enabled ? '' : ' aus'}</button></div>` +
-        (ids.length ? above + favTop + (pinned.length ? this._frs(spSort(pinned, cfg.order)) : '') + closedFavs +
+        (ids.length ? above + favTop + (pinned.length ? (cols > 2 ? this._grid(spSort(pinned, cfg.order)) : this._frs(spSort(pinned, cfg.order))) : '') + closedFavs +
           `<button class="fold" data-fold aria-expanded="${this._open}"><span></span>Einzelne Fenster ${spIcon(this._open ? 'up' : 'down', 16)}<span></span></button>` +
           (this._open ? (flowOn ? flow(floors.map((f) => [f, idsOf(f, false), false])) : floors.map((f) => section(f, false)).join('')) : '')
           : '<p class="empty">Noch keine Fenster. Karte bearbeiten und unter "Fenster" auswählen.</p>');
@@ -1122,7 +1122,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       `<button class="colorfold" data-advfold aria-expanded="${!!this._adv}"><span>Je Etage anpassen</span>${spIcon(this._adv ? 'up' : 'down', 16)}</button>` + (this._adv ? perFloor : '');
 
     const favoriten = `<em>Favoriten ${info('data-favinfo', this._favinfo)}</em>` +
-      (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Du legst sie hier in der Liste fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern an der Kachel. Beides ist dasselbe und wirkt sofort für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Sterne anzeigen:</b> blendet an jeder Kachel einen Stern zum Setzen und Entfernen ein.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage. Ist die Karte zu, erscheinen nur die Etagen mit Favoriten.<br><b>Zugeklappt:</b> Favoriten und hervorgehobene Fenster erscheinen bei zugeklappter Karte oder Etage als flache Zeile wie die Etagentasten, höchstens zwei pro Zeile. Wie viele es sind, bestimmt Fenster je Zeile, Regler und Knöpfe folgen der Einstellung Direkt in der Kachel; wird eine Zeile zu schmal, bleiben die Knöpfe.<br><b>Sichtbar:</b> wann Favoriten gezeigt werden: bei zugeklappter oder offener Karte, bei In der Etage auch bei zugeklappter Etage.</p>' : '') +
+      (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Du legst sie hier in der Liste fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern an der Kachel. Beides ist dasselbe und wirkt sofort für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Sterne anzeigen:</b> blendet an jeder Kachel einen Stern zum Setzen und Entfernen ein.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage. Ist die Karte zu, erscheinen nur die Etagen mit Favoriten.<br><b>Zugeklappt:</b> Favoriten und hervorgehobene Fenster erscheinen bei zugeklappter Karte oder Etage als flache Zeile wie die Etagentasten, wenn Fenster je Zeile 1 oder 2 ist; ab 3 bleiben es Kacheln wie bisher. Regler und Knöpfe folgen der Einstellung Direkt in der Kachel; wird eine Zeile zu schmal, bleiben die Knöpfe.<br><b>Sichtbar:</b> wann Favoriten gezeigt werden: bei zugeklappter oder offener Karte, bei In der Etage auch bei zugeklappter Etage.</p>' : '') +
       this._switch('data-favstar', c.fav_star, 'Sterne an den Kacheln anzeigen') +
       pick('fav_place', 'Platz', [['floor', 'In der Etage oben'], ['top', 'Ganz oben']]) +
       '<em>Sichtbar</em>' + this._switch('data-favclosed', c.fav_on_closed, 'Wenn die Karte zu ist') + this._switch('data-favopen', c.fav_on_open, 'Wenn die Karte offen ist') +
