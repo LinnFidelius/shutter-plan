@@ -18,11 +18,11 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Etagenschalter in der Etage oder oben gesammelt (sichtbar bei offener, geschlossener Karte oder immer)
 - Wahlweise Klick auf die Kopfkachel oder auf Etagenzeilen klappt auf und zu (Etagen merkt sich jedes Gerät)
 - Favoriten: Schalter im Editor oder (einschaltbarer) Stern an jeder Kachel, beides dasselbe und für alle Geräte; ganz oben oder oben in der Etage, bei zugeklappter oder offener Karte
-- Stärke der Hervorhebung einstellbar
-- Popup eines Fensters (einschaltbar): Automation nur für dieses Fenster direkt in der Karte einstellen (morgens, abends, Uhrzeit per Scrollrad, Teilweise, bei Alle- und Etagentasten auslassen); bedienbar wie der Automatik-Schalter (nur Administratoren oder alle Benutzer)
-- Etagen wahlweise fortlaufend in der Reihe, jede Etage mit eigenem Rahmen und Namen (Rahmenfarbe wechselnd oder einheitlich; je Etage wählbar, ob sie fortlaufend oder in einer neuen Zeile beginnt); erweiterte Optionen je Etage: Reihenfolge, Fenster je Zeile, Rahmenfarbe
+- Stärke der Hervorhebung einstellbar: Schieberegler, Scrollrad und freie Zahleneingabe
+- Popup eines Fensters (einschaltbar): Automation nur für dieses Fenster direkt in der Karte einstellen (morgens, abends, Uhrzeit per Scrollrad, Teilweise per Schieberegler, Scrollrad oder Zahl, bei Alle- und Etagentasten auslassen); bedienbar wie der Automatik-Schalter (nur Administratoren oder alle Benutzer)
+- Etagen wahlweise fortlaufend in der Reihe, jede Etage mit eigenem Rahmen und Namen; geht eine Etage über mehrere Zeilen, bilden die Teile einen durchgehenden Rahmen (abschaltbar), die letzte Zeile je Etage wahlweise rechtsbündig (Rahmenfarbe wechselnd oder einheitlich; je Etage wählbar, ob sie fortlaufend oder in einer neuen Zeile beginnt); erweiterte Optionen je Etage: Reihenfolge, Fenster je Zeile, Rahmenfarbe
 - Automatik-Schalter wahlweise nur für Administratoren oder für alle Benutzer
-- Optionaler Tastenschutz (halten, zweimal tippen, wahlweise eines davon oder beides nacheinander), frei wählbare Hervorhebungsfarbe
+- Optionaler Tastenschutz (halten, zweimal tippen, wahlweise eines davon oder beides nacheinander); der Automatik-Schalter hat eine eigene Schutz-Auswahl (Wie oben, Aus oder eine der Stufen); frei wählbare Hervorhebungsfarbe
 - Beliebige cover-Entitäten per Suche hinzufügen
 - Alle Einstellungen im Karteneditor; nicht erkannte Fenster manuell hinzufügbar
 - Karte `custom:shutter-plan-card`; die Automatik ist nach der Einrichtung ausgeschaltet
