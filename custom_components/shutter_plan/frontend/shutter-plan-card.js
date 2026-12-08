@@ -2,6 +2,41 @@
 const SP_DAYS = [['mon','Mo'],['tue','Di'],['wed','Mi'],['thu','Do'],['fri','Fr'],['sat','Sa'],['sun','So']];
 const SP_GROUPS = [['week','Mo bis Fr',['mon','tue','wed','thu','fri']],['end','Sa und So',['sat','sun']]];
 const SP_MODES = [['close','auto'],['midnight','zur Uhrzeit'],['position','nur bis %'],['manual','nur manuell']];
+/* Outline of rectangles stacked in consecutive rows (top to bottom, each overlapping the one above), as a rounded SVG path. */
+function spOutline(rs) {
+  const pts = [[rs[0].l, rs[0].t]];
+  rs.forEach((q, i) => {
+    const n = rs[i + 1];
+    pts.push([q.r, q.t], [q.r, q.b]);
+    if (n) { const x = Math.min(q.r, n.r); pts.push([x, q.b], [x, n.t]); }
+  });
+  for (let i = rs.length - 1; i >= 0; i--) {
+    const q = rs[i], u = rs[i - 1];
+    pts.push([q.l, q.b], [q.l, q.t]);
+    if (u) { const x = Math.max(q.l, u.l); pts.push([x, q.t], [x, u.b]); }
+  }
+  /* Drop repeated and collinear points. */
+  let v = pts.filter((p, i) => { const o = pts[(i + pts.length - 1) % pts.length]; return Math.hypot(p[0] - o[0], p[1] - o[1]) > 0.01; });
+  v = v.filter((p, i) => { const a = v[(i + v.length - 1) % v.length], c = v[(i + 1) % v.length]; return Math.abs((p[0] - a[0]) * (c[1] - p[1]) - (p[1] - a[1]) * (c[0] - p[0])) > 0.01; });
+  const n = v.length, f = (x) => Math.round(x * 100) / 100, seg = [];
+  for (let i = 0; i < n; i++) {
+    const a = v[i], c = v[(i + 1) % n], len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    seg.push({ len, dx: (c[0] - a[0]) / len, dy: (c[1] - a[1]) / len });
+  }
+  const corner = (i) => {
+    const pi = seg[(i + n - 1) % n], po = seg[i], cross = pi.dx * po.dy - pi.dy * po.dx, cv = cross > 0;
+    const r = Math.max(0, Math.min(cv ? 20 : 16, pi.len / 2, po.len / 2));
+    const p = v[i];
+    return { r, cv, a: [p[0] - pi.dx * r, p[1] - pi.dy * r], b: [p[0] + po.dx * r, p[1] + po.dy * r] };
+  };
+  const cs = v.map((_, i) => corner(i));
+  let d = `M${f(cs[0].b[0])} ${f(cs[0].b[1])}`;
+  for (let k = 1; k <= n; k++) {
+    const c = cs[k % n];
+    d += `L${f(c.a[0])} ${f(c.a[1])}A${f(c.r)} ${f(c.r)} 0 0 ${c.cv ? 1 : 0} ${f(c.b[0])} ${f(c.b[1])}`;
+  }
+  return d + 'Z';
+}
 const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, fav_place: 'top', fav_on_closed: true, fav_on_open: true, fav_floor_keep: true, fav_star: false, popup_extras: false, floor_flow: false, floor_break: {}, floor_order: [], floor_cols: {}, floor_color: {}, floor_tone: 'alt', floor_join: true, floor_right: {}, safety_auto_mode: '' };
 const SP_TONES = ['#9AC1E4', '#CCCCFF'];
 const SP_FLOOR_COLORS = [['Blau', '#9AC1E4'], ['Lila', '#CCCCFF'], ['Gelb', '#FFE8A2'], ['Grün', '#C6E0B4'], ['Rosa', '#FFCCFF'], ['Orange', '#F8CBAD'], ['Türkis', '#CCFFFF'], ['Grau', '#EDEDED']];
@@ -446,12 +481,10 @@ class ShutterPlanCard extends HTMLElement {
          Inner corners where the shape steps are rounded (radius R). */
       /* 60 tracks per row: every floor has its own windows per row (1 to 6) and floors can share a row. */
       const flow = (list) => {
-        const gap = cols > 4 ? 10 : 14, d8 = gap - 8, join = cfg.floor_join !== false, R = 16;
-        let row = 0, o = 0, lim = 60, out = '';
+        const gap = cols > 4 ? 10 : 14, join = cfg.floor_join !== false;
+        let row = 0, o = 0, lim = 60, out = '', gid = 0;
         const nextRow = () => { row += 1; o = 0; lim = 60; };
         const room = (w) => { if (o + w > lim) nextRow(); };
-        /* Position inside a piece (tracks s to e): left edge of track k, or right edge when `right`; adj in px. */
-        const px = (k, s, e, right, adj = 0) => `calc((100% + ${d8}px) * ${(k - s) / (e - s)}${right ? ` - ${d8}px` : ''}${adj ? ` ${adj > 0 ? '+' : '-'} ${Math.abs(adj)}px` : ''})`;
         list.forEach(([f, ids, only], fi) => {
           const k = kOf(f.name), w = 60 / k;
           if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && (o || lim < 60)) nextRow();
@@ -460,7 +493,8 @@ class ShutterPlanCard extends HTMLElement {
           if (!ids.length) {
             const cw = 60 / cols;
             room(cw);
-            out += `<div class="ff only" style="--t:${tone};grid-row:${row + 1};grid-column:${o + 1} / span ${cw}">${legend(true)}</div>`;
+            gid += 1;
+            out += `<div class="ff only" data-g="${gid}" style="--t:${tone};grid-row:${row + 1};grid-column:${o + 1} / span ${cw}">${legend(true)}</div>`;
             o += cw;
             return;
           }
@@ -486,28 +520,14 @@ class ShutterPlanCard extends HTMLElement {
             sg.up = join && !only && up && up.row === sg.row - 1 && Math.min(up.end, sg.end) > Math.max(up.start, sg.start)
               ? [Math.max(up.start, sg.start), Math.min(up.end, sg.end)] : null;
           });
-          segs.forEach((sg, i) => { sg.down = segs[i + 1]?.up || null; });
-          segs.forEach((sg) => {
-            const rad = [sg.up && sg.start === sg.up[0] ? 0 : 20, sg.up && sg.end === sg.up[1] ? 0 : 20, sg.down && sg.end === sg.down[1] ? 0 : 20, sg.down && sg.start === sg.down[0] ? 0 : 20];
-            const pts = ['0 0'], r1 = R - 1;
-            /* The notch (1px: just the edge line) widens by the rounding on a side where the shape steps. */
-            if (sg.up) { const xs = px(sg.up[0], sg.start, sg.end, false, sg.start < sg.up[0] ? -r1 : 0), xe = px(sg.up[1], sg.start, sg.end, true, sg.end > sg.up[1] ? r1 : 0); pts.push(`${xs} 0`, `${xs} 2px`, `${xe} 2px`, `${xe} 0`); }
-            pts.push('100% 0', '100% 100%');
-            if (sg.down) { const xs = px(sg.down[0], sg.start, sg.end, false, sg.start < sg.down[0] ? -r1 : 0), xe = px(sg.down[1], sg.start, sg.end, true, sg.end > sg.down[1] ? r1 : 0); pts.push(`${xe} 100%`, `${xe} calc(100% - 2px)`, `${xs} calc(100% - 2px)`, `${xs} 100%`); }
-            pts.push('0 100%');
-            sg.style = `--t:${tone};grid-row:${sg.row + 1};grid-column:${sg.start + 1} / ${sg.end + 1}` + (sg.up || sg.down ? `;--r:${rad.map((x) => `${x}px`).join(' ')};--clip:polygon(${pts.join(',')})` : '');
-          });
           segs.forEach((sg, si) => {
-            out += `<div class="ff" style="${sg.style}">${sg.up ? '' : legend(si === 0)}</div>`;
-            if (sg.up) {
-              const A = segs[si - 1], [os, oe] = sg.up;
-              const fi2 = [A.start < os ? 'tl' : '', sg.start < os ? 'bl' : '', A.end > oe ? 'tr' : '', sg.end > oe ? 'br' : ''].filter(Boolean);
-              out += `<div class="ff br" style="--t:${tone};grid-row:${sg.row + 1};grid-column:${os + 1} / ${oe + 1}">${fi2.map((c) => `<i class="fi ${c}"></i>`).join('')}</div>`;
-            }
+            if (!sg.up) gid += 1;
+            out += `<div class="ff" data-g="${gid}" style="--t:${tone};grid-row:${sg.row + 1};grid-column:${sg.start + 1} / ${sg.end + 1}">${sg.up ? '' : legend(si === 0)}</div>`;
             sg.ids.forEach(([id, at]) => { out += this._tile(id, `grid-row:${sg.row + 1};grid-column:${at + 1} / span ${w}`, k); });
           });
         });
-        return `<div class="flow" style="--g:${gap}px">${out}</div>`;
+        /* The frames themselves are drawn by _frames() as one outline per connected group of pieces. */
+        return `<div class="flow" style="--g:${gap}px"><svg class="fsvg" aria-hidden="true"></svg>${out}</div>`;
       };
       const closedFavs = !this._open && floorFav
         ? (flowOn ? flow(floors.filter((f) => f.ids.some((id) => favs.has(id))).map((f) => [f, idsOf(f, true), true])) : floors.filter((f) => f.ids.some((id) => favs.has(id))).map((f) => section(f, true)).join('')) : '';
@@ -532,6 +552,28 @@ class ShutterPlanCard extends HTMLElement {
     if (pop && keepScroll) pop.scrollTop = keepScroll;
     if (this._xw) this._xw.live = true;
     this._bind();
+    this._frames();
+  }
+
+  /* One outline per group of joined pieces: right side down, left side up, corners rounded (convex 20, concave 16). */
+  _frames() {
+    const flow = this.shadowRoot?.querySelector('.flow');
+    this._fro?.disconnect();
+    if (!flow) return;
+    const draw = () => {
+      const svg = flow.querySelector('.fsvg');
+      if (!svg) return;
+      const base = flow.getBoundingClientRect(), groups = new Map();
+      flow.querySelectorAll('.ff').forEach((el) => {
+        const b = el.getBoundingClientRect(), g = el.dataset.g;
+        if (!groups.has(g)) groups.set(g, { tone: el.style.getPropertyValue('--t'), rects: [] });
+        groups.get(g).rects.push({ l: b.left - base.left + 0.5, r: b.right - base.left - 0.5, t: b.top - base.top + 0.5, b: b.bottom - base.top - 0.5 });
+      });
+      svg.innerHTML = [...groups.values()].map((g) => `<path class="fp" style="--t:${g.tone}" d="${spOutline(g.rects)}"/>`).join('');
+    };
+    draw();
+    this._fro = new ResizeObserver(draw);
+    this._fro.observe(flow);
   }
 
   /* Automation extras of one shutter, shown in the popup; who may change them follows the automation switch. */
@@ -758,20 +800,11 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .go{color:#5B9BD5;font-weight:700}button:active:not(:disabled){transform:scale(.94);filter:brightness(1.25)}
 .tile.mv{animation:sp-pulse 1.2s ease-in-out infinite}@keyframes sp-pulse{0%,100%{box-shadow:0 0 0 1px #5B9BD566}50%{box-shadow:0 0 0 3px #5B9BD5}}
 .empty,.err{font-size:13px;color:var(--mut)}.err{color:var(--error-color,#c00)}
-.flow{display:grid;grid-template-columns:repeat(60,minmax(0,1fr));column-gap:0;row-gap:28px;margin:24px calc(var(--g,14px) / -2) 0}
+.flow{position:relative;display:grid;grid-template-columns:repeat(60,minmax(0,1fr));column-gap:0;row-gap:28px;margin:24px calc(var(--g,14px) / -2) 0}
 .flow .tile{width:auto;z-index:1;margin:0 calc(var(--g,14px) / 2)}
 .ff{position:relative;z-index:0;margin:-4px calc(var(--g,14px) / 2 - 4px)}
-.ff::before,.ff::after{content:"";position:absolute;inset:0;border-radius:var(--r,20px);pointer-events:none}
-.ff::before{background:color-mix(in srgb,var(--t) 14%,transparent)}
-.ff::after{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent);clip-path:var(--clip,none)}
-.ff.br{align-self:start;height:20px;margin-top:-24px;margin-bottom:0}
-.fi{position:absolute;width:16px;height:16px;pointer-events:none}
-.fi.tl,.fi.bl{left:-15px}.fi.tr,.fi.br{right:-15px}.fi.tl,.fi.tr{top:0}.fi.bl,.fi.br{bottom:0}
-.fi.tl{background:radial-gradient(circle at 0 100%,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
-.fi.tr{background:radial-gradient(circle at 100% 100%,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
-.fi.bl{background:radial-gradient(circle at 0 0,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
-.fi.br{background:radial-gradient(circle at 100% 0,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
-.ff.br{--lc:color-mix(in srgb,var(--t) 55%,transparent);--lf:color-mix(in srgb,var(--t) 14%,transparent)}.ff.br::before{border-radius:0}.ff.br::after{border-radius:0;clip-path:none;box-shadow:inset 1px 0 0 color-mix(in srgb,var(--t) 55%,transparent),inset -1px 0 0 color-mix(in srgb,var(--t) 55%,transparent)}
+.fsvg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:0}
+.fp{fill:color-mix(in srgb,var(--t) 14%,transparent);stroke:color-mix(in srgb,var(--t) 55%,transparent);stroke-width:1}
 .lg{position:absolute;left:12px;top:-15px;z-index:2;max-width:calc(100% - 24px);display:flex;align-items:center;gap:4px;box-sizing:border-box;height:19px;padding:0 9px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dk .lg{background:color-mix(in srgb,var(--t) 38%,#15171d);color:#fff}.lt .lg{background:color-mix(in srgb,var(--t) 75%,#fff);color:#17202e}
 .lg.again{opacity:.65;font-weight:600}.lg[data-ffold]{cursor:pointer}
