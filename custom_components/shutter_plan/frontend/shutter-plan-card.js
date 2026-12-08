@@ -410,6 +410,20 @@ class ShutterPlanCard extends HTMLElement {
       <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._config.controls)}</div></div>`;
   }
 
+  /* Flat one-line row for favorites and highlighted windows while their floor or the card is folded:
+     name, state, slider and/or buttons like a floor row. */
+  _flat(id, place = '') {
+    const c = this._data.covers[id], s = this._hass.states[id], name = spName(this._hass, id), kind = this._config.controls;
+    const pct = s?.attributes.current_position, move = this._moving(id);
+    const text = !s || s.state === 'unavailable' ? 'n. erreichbar' : pct != null ? `${pct} %` : s.state === 'closed' ? 'zu' : 'offen';
+    const status = move ? `<b class="go">${move === 'up' ? '&#9650;' : move === 'down' ? '&#9660;' : '&#8230;'}</b>` : text;
+    const fav = !!c.favorite;
+    const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
+    return `<div class="fr ${kind === 'both' ? 'b' : kind === 'slider' ? 's' : ''} ${this._config.highlight.includes(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}<button class="fn" data-pic="${id}" title="${spEsc(name)}">${spEsc(spShort(name))}</button><span class="st">${status}</span>${this._controls(id, kind)}</div>`;
+  }
+  /* Rows per line follow "Fenster je Zeile", at most two: one line has to stay readable. */
+  _frs(ids, k = this._cols()) { return `<div class="frs" style="--n:${Math.min(k, 2)}">${ids.map((id) => this._flat(id)).join('')}</div>`; }
+
   /* Covers the floor slider may move: position support, not marked "nur manuell". */
   _slidable(ids) {
     return ids.filter((id) => ((this._hass.states[id]?.attributes.supported_features ?? 0) & 4) && this._data.covers[id].evening !== 'manual' && !this._data.covers[id].skip_all);
@@ -460,11 +474,12 @@ class ShutterPlanCard extends HTMLElement {
       const bars = gathered && (cfg.floor_show === 'both' || (cfg.floor_show === 'open') === !!this._open)
         ? `<div class="stack">${selected.map((f) => this._floorBar(f)).join('')}</div>` : '';
       const above = gathered ? (cfg.buttons === 'floors' ? '' : top) + bars : (this._open && cfg.buttons === 'floors' ? '' : top);
-      const pinned = !this._open && cfg.highlight_always ? cfg.highlight.filter((id) => d.covers[id]) : [];
-      /* Favorites: at the very top or first in their floor; shown when the card is closed, open or always. */
+      /* Favorites: at the very top or first in their floor; shown when the card is closed, open or always.
+         Highlighted windows that are also favorites are shown once. While the card is closed both are flat rows. */
       const favs = this._favs(), shut = this._shut();
       const showFav = favs.size > 0 && (this._open ? cfg.fav_on_open : cfg.fav_on_closed);
-      const favTop = showFav && cfg.fav_place !== 'floor' ? `<div class="favs">${this._grid(spSort([...favs], cfg.order))}</div>` : '';
+      const pinned = !this._open && cfg.highlight_always ? cfg.highlight.filter((id) => d.covers[id] && !(showFav && favs.has(id))) : [];
+      const favTop = showFav && cfg.fav_place !== 'floor' ? `<div class="favs">${this._open ? this._grid(spSort([...favs], cfg.order)) : this._frs(spSort([...favs], cfg.order))}</div>` : '';
       const floorFav = showFav && cfg.fav_place === 'floor';
       const idsOf = (f, only) => {
         const mine = f.ids.filter((id) => favs.has(id)), closed = shut.includes(f.name) && !only;
@@ -472,9 +487,9 @@ class ShutterPlanCard extends HTMLElement {
       };
       const kOf = (name) => { const v = Number(cfg.floor_cols?.[name]); return v >= 1 && v <= 6 ? v : cols; };
       const section = (f, only) => {
-        const ids = idsOf(f, only), tint = cfg.floor_color?.[f.name];
+        const ids = idsOf(f, only), tint = cfg.floor_color?.[f.name], flat = only || (floorFav && cfg.fav_floor_keep && shut.includes(f.name));
         const bar = gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
-        return `<section class="fl${tint ? ' tint' : ''}" ${tint ? `style="--t:${tint}"` : ''}>${bar}${ids.length ? this._grid(ids, kOf(f.name)) : ''}</section>`;
+        return `<section class="fl${tint ? ' tint' : ''}" ${tint ? `style="--t:${tint}"` : ''}>${bar}${ids.length ? (flat ? this._frs(ids, kOf(f.name)) : this._grid(ids, kOf(f.name))) : ''}</section>`;
       };
       /* Floors continue in one row. Every floor is one frame: pieces in neighbouring rows that overlap
          are joined through the gap between the rows, so the frame reads as a single shape.
@@ -486,7 +501,8 @@ class ShutterPlanCard extends HTMLElement {
         const nextRow = () => { row += 1; o = 0; lim = 60; };
         const room = (w) => { if (o + w > lim) nextRow(); };
         list.forEach(([f, ids, only], fi) => {
-          const k = kOf(f.name), w = 60 / k;
+          const flat = only || (floorFav && cfg.fav_floor_keep && shut.includes(f.name));
+          const k = flat ? Math.min(kOf(f.name), 2) : kOf(f.name), w = 60 / k;
           if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && (o || lim < 60)) nextRow();
           const fold = cfg.click_floor && !only, tone = cfg.floor_color?.[f.name] || (cfg.floor_tone === 'same' ? '#8497B0' : SP_TONES[fi % SP_TONES.length]);
           const legend = (first) => `<span class="lg${first ? '' : ' again'}" ${fold && first ? `data-ffold="${spEsc(f.name)}"` : ''}>${spEsc(f.name)}${fold && first ? this._chev(f) : ''}</span>`;
@@ -534,7 +550,7 @@ class ShutterPlanCard extends HTMLElement {
           segs.forEach((sg, si) => {
             if (!sg.up) gid += 1;
             out += `<div class="ff" data-g="${gid}" style="--t:${tone};grid-row:${sg.row + 1};grid-column:${sg.start + 1} / ${sg.end + 1}">${sg.up ? '' : legend(si === 0)}</div>`;
-            sg.ids.forEach(([id, at]) => { out += this._tile(id, `grid-row:${sg.row + 1};grid-column:${at + 1} / span ${w}`, k); });
+            sg.ids.forEach(([id, at]) => { out += (flat ? this._flat(id, `grid-row:${sg.row + 1};grid-column:${at + 1} / span ${w}`) : this._tile(id, `grid-row:${sg.row + 1};grid-column:${at + 1} / span ${w}`, k)); });
           });
         });
         /* The frames themselves are drawn by _frames() as one outline per connected group of pieces. */
@@ -544,7 +560,7 @@ class ShutterPlanCard extends HTMLElement {
         ? (flowOn ? flow(floors.filter((f) => f.ids.some((id) => favs.has(id))).map((f) => [f, idsOf(f, true), true])) : floors.filter((f) => f.ids.some((id) => favs.has(id))).map((f) => section(f, true)).join('')) : '';
       body = `<div class="head ${cfg.click_head ? 'tap' : ''}" ${cfg.click_head ? 'data-hfold' : ''}><div class="orb">${spWindow(50)}</div><div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${moving ? `<b class="go">${moving} ${moving === 1 ? 'Rollladen fährt' : 'Rollläden fahren'} …</b>` : `${open} von ${ids.length} offen`}</i></div>
           ${inline ? bar() : ''}<button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin || d.auto_everyone ? '' : 'disabled'}><s></s>${inline ? 'Auto' : 'Automatik'}${d.enabled ? '' : ' aus'}</button></div>` +
-        (ids.length ? above + favTop + (pinned.length ? this._grid(spSort(pinned, cfg.order)) : '') + closedFavs +
+        (ids.length ? above + favTop + (pinned.length ? this._frs(spSort(pinned, cfg.order)) : '') + closedFavs +
           `<button class="fold" data-fold aria-expanded="${this._open}"><span></span>Einzelne Fenster ${spIcon(this._open ? 'up' : 'down', 16)}<span></span></button>` +
           (this._open ? (flowOn ? flow(floors.map((f) => [f, idsOf(f, false), false])) : floors.map((f) => section(f, false)).join('')) : '')
           : '<p class="empty">Noch keine Fenster. Karte bearbeiten und unter "Fenster" auswählen.</p>');
@@ -800,6 +816,20 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .ctl{display:contents}.tile.tight .ctl{display:flex;gap:2px;align-items:stretch;justify-content:center;width:100%;margin-top:4px}.tile.tight .ctl .seg{flex:1;min-width:0;margin:0}
 .vs input{display:none!important}.vs{user-select:none;-webkit-user-select:none;position:relative;flex:1;min-width:0;min-height:96px;touch-action:pan-y}.vs .tr{position:absolute;top:11px;bottom:11px;left:50%;width:8px;margin-left:-4px;border-radius:8px;background:var(--seg)}
 .vs i{position:absolute;left:0;right:0;top:0;height:calc(100% - var(--v));border-radius:8px;background:#5B9BD5}.vs b{position:absolute;left:50%;bottom:var(--v);width:20px;height:20px;margin:0 0 -10px -10px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008;touch-action:none;cursor:grab}.vs.on b{box-shadow:0 0 0 5px #5B9BD580}
+.frs{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.fl .frs,.favs .frs{margin-top:6px}.fb+.frs{margin-top:0}
+.fr{container-type:inline-size;position:relative;box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;height:40px;padding:0 4px 0 12px;border-radius:16px;background:var(--seg);width:calc((100% - (var(--n,1) - 1) * 6px) / var(--n,1))}
+.flow .fr{width:auto;z-index:1;margin:0 calc(var(--g,14px) / 2)}
+.fr .fn{display:block;flex:1 1 0;min-width:0;height:100%;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:12px;font-weight:700;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.fr.b .fn{flex:0 1 38%}.fr.s .fn{flex:0 1 44%}
+.fr .st{flex:none;min-width:34px;text-align:right;font-size:10px;color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}.fr .st .go{color:#5B9BD5}
+.fr .swipe{flex:1 1 0;min-width:36px;padding:8px 0}.fr .sl{height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),#8888884d calc(100% - var(--p)))}
+.fr .seg{margin:0;width:90px;flex:none;background:none;color:var(--mut)}.fr .seg button{height:32px}
+.fr .star{position:static;flex:none;width:18px;height:18px;margin-left:-6px}
+@container (max-width:199px){.fr .star{width:14px;margin-left:-4px}}
+.fr.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) var(--hla,22%),transparent),color-mix(in srgb,var(--hl) var(--hlb,5%),transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hl) var(--hlc,75%),transparent)}
+.fr.mv{animation:sp-pulse 1.2s ease-in-out infinite}
+@container (max-width:259px){.fr.b .swipe,.fr.b .sl,.fr .st{display:none}.fr.b .fn{flex:1 1 0}}
+@container (max-width:199px){.fr{padding-left:9px;gap:4px}.fr .fn{font-size:11.5px}.fr .seg{width:72px}.fr .seg button{height:30px}.fr.s .fn{flex-basis:50%}}
 .grid.tg{gap:4px}.tile.tight{padding-left:2px;padding-right:2px;min-width:0}.tile.tight .seg{flex-direction:column;display:flex}.tile.tight .nm,.tile.tight .pc{font-size:10px}.tile.tight mark{font-size:8px;padding:1px 3px}.fl.tint{background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent)}
 .swipe{display:block;touch-action:pan-y;cursor:pointer}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
 .sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),var(--seg) calc(100% - var(--p)))}
@@ -1062,7 +1092,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       (this._pinfo ? '<p class="help">Tippst du ein Fenster an, erscheinen im Popup die Automation-Einstellungen nur für dieses Fenster: Morgens, Abends, Uhrzeit, Teilweise-Wert und Auslassen bei Alle- und Etagentasten. Änderungen gelten sofort. Wer das darf, bestimmt der Schalter Automatik-Schalter unter Zugriff: aus = nur Administratoren, an = alle Benutzer.</p>' : '') +
       this._switch('data-popupex', c.popup_extras, 'Automation-Extras im Popup einstellbar');
 
-    const hervor = this._switch('data-always', c.highlight_always, 'Hervorgehobene Fenster nicht mit einklappen') +
+    const hervor = this._switch('data-always', c.highlight_always, 'Auch bei zugeklappter Karte zeigen') +
       `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
       (this._colorOpen ? `<div class="swatches">${[...SP_COLORS, ...SP_COLORS_MORE].map((x) => `<button data-color="${x}" style="background:${x}" class="${spColor(c.highlight_color).toUpperCase() === x ? 'on' : ''}" aria-label="${x}"></button>`).join('')}</div>
       <em>Frei wählen</em><div class="range"><input class="hue" type="range" min="0" max="100" value="12" data-hue aria-label="Farbton"></div>
@@ -1092,7 +1122,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       `<button class="colorfold" data-advfold aria-expanded="${!!this._adv}"><span>Je Etage anpassen</span>${spIcon(this._adv ? 'up' : 'down', 16)}</button>` + (this._adv ? perFloor : '');
 
     const favoriten = `<em>Favoriten ${info('data-favinfo', this._favinfo)}</em>` +
-      (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Du legst sie hier in der Liste fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern an der Kachel. Beides ist dasselbe und wirkt sofort für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Sterne anzeigen:</b> blendet an jeder Kachel einen Stern zum Setzen und Entfernen ein.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage. Ist die Karte zu, erscheinen nur die Etagen mit Favoriten.<br><b>Sichtbar:</b> wann Favoriten gezeigt werden: bei zugeklappter oder offener Karte, bei In der Etage auch bei zugeklappter Etage.</p>' : '') +
+      (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Du legst sie hier in der Liste fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern an der Kachel. Beides ist dasselbe und wirkt sofort für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Sterne anzeigen:</b> blendet an jeder Kachel einen Stern zum Setzen und Entfernen ein.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage. Ist die Karte zu, erscheinen nur die Etagen mit Favoriten.<br><b>Zugeklappt:</b> Favoriten und hervorgehobene Fenster erscheinen bei zugeklappter Karte oder Etage als flache Zeile wie die Etagentasten, höchstens zwei pro Zeile. Wie viele es sind, bestimmt Fenster je Zeile, Regler und Knöpfe folgen der Einstellung Direkt in der Kachel; wird eine Zeile zu schmal, bleiben die Knöpfe.<br><b>Sichtbar:</b> wann Favoriten gezeigt werden: bei zugeklappter oder offener Karte, bei In der Etage auch bei zugeklappter Etage.</p>' : '') +
       this._switch('data-favstar', c.fav_star, 'Sterne an den Kacheln anzeigen') +
       pick('fav_place', 'Platz', [['floor', 'In der Etage oben'], ['top', 'Ganz oben']]) +
       '<em>Sichtbar</em>' + this._switch('data-favclosed', c.fav_on_closed, 'Wenn die Karte zu ist') + this._switch('data-favopen', c.fav_on_open, 'Wenn die Karte offen ist') +
@@ -1104,9 +1134,8 @@ class ShutterPlanCardEditor extends HTMLElement {
     return this._group('karte', 'Karte', `${c.columns} Fenster je Zeile`, karte) +
       this._group('tasten', 'Tasten und Schutz', `${buttonsName}, Schutz ${c.safety === 'off' ? 'aus' : 'an'}`, tasten) +
       this._group('kacheln', 'Kacheln und Popup', `${controlsName}, Popup-Extras ${c.popup_extras ? 'an' : 'aus'}`, kacheln) +
-      this._group('hervor', 'Hervorhebung', `Stärke ${c.highlight_strength} %`, hervor) +
       this._group('etagen', 'Etagen', c.floor_flow ? 'fortlaufend in der Reihe' : 'je Etage getrennt', etagen) +
-      this._group('favoriten', 'Favoriten', favCount ? `${favCount} gesetzt` : 'keine gesetzt', favoriten) +
+      this._group('favoriten', 'Favoriten und Hervorhebung', `${favCount ? `${favCount} Favoriten` : 'keine Favoriten'}, Hervorhebung ${c.highlight_strength} %`, favoriten + '<em>Hervorhebung</em>' + hervor) +
       this._group('zugriff', 'Zugriff', this._data.auto_everyone ? 'alle Benutzer' : 'nur Administratoren', zugriff);
   }
 
