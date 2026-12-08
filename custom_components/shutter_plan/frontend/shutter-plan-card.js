@@ -442,17 +442,19 @@ class ShutterPlanCard extends HTMLElement {
         return `<section class="fl${tint ? ' tint' : ''}" ${tint ? `style="--t:${tint}"` : ''}>${bar}${ids.length ? this._grid(ids, kOf(f.name)) : ''}</section>`;
       };
       /* Floors continue in one row. Every floor is one frame: pieces in neighbouring rows that overlap
-         are joined through the gap between the rows, so the frame reads as a single shape. */
+         are joined through the gap between the rows, so the frame reads as a single shape.
+         Inner corners where the shape steps are rounded (radius R). */
       /* 60 tracks per row: every floor has its own windows per row (1 to 6) and floors can share a row. */
       const flow = (list) => {
-        const gap = cols > 4 ? 10 : 14, d8 = gap - 8, join = cfg.floor_join !== false;
-        let row = 0, o = 0, out = '';
-        const room = (w) => { if (o + w > 60) { row += 1; o = 0; } };
-        /* Position inside a piece (tracks s to e): left edge of a track k, or right edge when `right`. */
-        const px = (k, s, e, right) => `calc((100% + ${d8}px) * ${(k - s) / (e - s)}${right ? ` - ${d8}px` : ''})`;
+        const gap = cols > 4 ? 10 : 14, d8 = gap - 8, join = cfg.floor_join !== false, R = 16;
+        let row = 0, o = 0, lim = 60, out = '';
+        const nextRow = () => { row += 1; o = 0; lim = 60; };
+        const room = (w) => { if (o + w > lim) nextRow(); };
+        /* Position inside a piece (tracks s to e): left edge of track k, or right edge when `right`; adj in px. */
+        const px = (k, s, e, right, adj = 0) => `calc((100% + ${d8}px) * ${(k - s) / (e - s)}${right ? ` - ${d8}px` : ''}${adj ? ` ${adj > 0 ? '+' : '-'} ${Math.abs(adj)}px` : ''})`;
         list.forEach(([f, ids, only], fi) => {
           const k = kOf(f.name), w = 60 / k;
-          if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && o) { row += 1; o = 0; }
+          if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && (o || lim < 60)) nextRow();
           const fold = cfg.click_floor && !only, tone = cfg.floor_color?.[f.name] || (cfg.floor_tone === 'same' ? '#8497B0' : SP_TONES[fi % SP_TONES.length]);
           const legend = (first) => `<span class="lg${first ? '' : ' again'}" ${fold && first ? `data-ffold="${spEsc(f.name)}"` : ''}>${spEsc(f.name)}${fold && first ? this._chev(f) : ''}</span>`;
           if (!ids.length) {
@@ -469,10 +471,14 @@ class ShutterPlanCard extends HTMLElement {
             if (last && last.row === row) { last.end = o + w; last.ids.push([id, o]); } else segs.push({ row, start: o, end: o + w, ids: [[id, o]] });
             o += w;
           });
-          /* Last row of this floor to the right edge of the floor, if chosen for this floor. */
+          /* Last row of this floor to the right edge of the floor, if chosen for this floor.
+             The free space to its left stays in that row for the next floor. */
           if (cfg.floor_right?.[f.name] && segs.length > 1) {
             const last = segs[segs.length - 1], edge = Math.max(...segs.slice(0, -1).map((x) => x.end)), shift = edge - last.end;
-            if (shift > 0) { last.start += shift; last.end += shift; last.ids.forEach((x) => { x[1] += shift; }); o = last.end; }
+            if (shift > 0) {
+              last.start += shift; last.end += shift; last.ids.forEach((x) => { x[1] += shift; });
+              if (last.start > 0) { o = 0; lim = last.start; } else o = last.end;
+            }
           }
           /* Overlap with the piece in the row above, in tracks. */
           segs.forEach((sg, i) => {
@@ -483,16 +489,21 @@ class ShutterPlanCard extends HTMLElement {
           segs.forEach((sg, i) => { sg.down = segs[i + 1]?.up || null; });
           segs.forEach((sg) => {
             const rad = [sg.up && sg.start === sg.up[0] ? 0 : 20, sg.up && sg.end === sg.up[1] ? 0 : 20, sg.down && sg.end === sg.down[1] ? 0 : 20, sg.down && sg.start === sg.down[0] ? 0 : 20];
-            const pts = ['0 0'];
-            if (sg.up) pts.push(`${px(sg.up[0], sg.start, sg.end)} 0`, `${px(sg.up[0], sg.start, sg.end)} 2px`, `${px(sg.up[1], sg.start, sg.end, true)} 2px`, `${px(sg.up[1], sg.start, sg.end, true)} 0`);
+            const pts = ['0 0'], r1 = R - 1;
+            /* The notch (1px: just the edge line) widens by the rounding on a side where the shape steps. */
+            if (sg.up) { const xs = px(sg.up[0], sg.start, sg.end, false, sg.start < sg.up[0] ? -r1 : 0), xe = px(sg.up[1], sg.start, sg.end, true, sg.end > sg.up[1] ? r1 : 0); pts.push(`${xs} 0`, `${xs} 1px`, `${xe} 1px`, `${xe} 0`); }
             pts.push('100% 0', '100% 100%');
-            if (sg.down) pts.push(`${px(sg.down[1], sg.start, sg.end, true)} 100%`, `${px(sg.down[1], sg.start, sg.end, true)} calc(100% - 2px)`, `${px(sg.down[0], sg.start, sg.end)} calc(100% - 2px)`, `${px(sg.down[0], sg.start, sg.end)} 100%`);
+            if (sg.down) { const xs = px(sg.down[0], sg.start, sg.end, false, sg.start < sg.down[0] ? -r1 : 0), xe = px(sg.down[1], sg.start, sg.end, true, sg.end > sg.down[1] ? r1 : 0); pts.push(`${xe} 100%`, `${xe} calc(100% - 1px)`, `${xs} calc(100% - 1px)`, `${xs} 100%`); }
             pts.push('0 100%');
             sg.style = `--t:${tone};grid-row:${sg.row + 1};grid-column:${sg.start + 1} / ${sg.end + 1}` + (sg.up || sg.down ? `;--r:${rad.map((x) => `${x}px`).join(' ')};--clip:polygon(${pts.join(',')})` : '');
           });
           segs.forEach((sg, si) => {
             out += `<div class="ff" style="${sg.style}">${sg.up ? '' : legend(si === 0)}</div>`;
-            if (sg.up) out += `<div class="ff br" style="--t:${tone};grid-row:${sg.row + 1};grid-column:${sg.up[0] + 1} / ${sg.up[1] + 1}"></div>`;
+            if (sg.up) {
+              const A = segs[si - 1], [os, oe] = sg.up;
+              const fi2 = [A.start < os ? 'tl' : '', sg.start < os ? 'bl' : '', A.end > oe ? 'tr' : '', sg.end > oe ? 'br' : ''].filter(Boolean);
+              out += `<div class="ff br" style="--t:${tone};grid-row:${sg.row + 1};grid-column:${os + 1} / ${oe + 1}">${fi2.map((c) => `<i class="fi ${c}"></i>`).join('')}</div>`;
+            }
             sg.ids.forEach(([id, at]) => { out += this._tile(id, `grid-row:${sg.row + 1};grid-column:${at + 1} / span ${w}`, k); });
           });
         });
@@ -751,7 +762,14 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .flow .tile{width:auto;z-index:1;margin:0 calc(var(--g,14px) / 2)}
 .ff{position:relative;z-index:0;margin:-4px calc(var(--g,14px) / 2 - 4px)}
 .ff::before{content:"";position:absolute;inset:0;border-radius:var(--r,20px);background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent);clip-path:var(--clip,none);pointer-events:none}
-.ff.br{align-self:start;height:24px;margin-top:-26px;margin-bottom:0}.ff.br::before{border-radius:0;box-shadow:inset 1px 0 0 color-mix(in srgb,var(--t) 55%,transparent),inset -1px 0 0 color-mix(in srgb,var(--t) 55%,transparent)}
+.ff.br{align-self:start;height:22px;margin-top:-25px;margin-bottom:0}
+.fi{position:absolute;width:16px;height:16px;pointer-events:none}
+.fi.tl,.fi.bl{left:-15px}.fi.tr,.fi.br{right:-15px}.fi.tl,.fi.tr{top:0}.fi.bl,.fi.br{bottom:0}
+.fi.tl{background:radial-gradient(circle at 0 100%,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
+.fi.tr{background:radial-gradient(circle at 100% 100%,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
+.fi.bl{background:radial-gradient(circle at 0 0,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
+.fi.br{background:radial-gradient(circle at 100% 0,transparent 14.5px,var(--lc) 15px,var(--lc) 16px,var(--lf) 16.5px)}
+.ff.br{--lc:color-mix(in srgb,var(--t) 55%,transparent);--lf:color-mix(in srgb,var(--t) 14%,transparent)}.ff.br::before{border-radius:0;box-shadow:inset 1px 0 0 color-mix(in srgb,var(--t) 55%,transparent),inset -1px 0 0 color-mix(in srgb,var(--t) 55%,transparent)}
 .lg{position:absolute;left:12px;top:-15px;z-index:2;max-width:calc(100% - 24px);display:flex;align-items:center;gap:4px;box-sizing:border-box;height:19px;padding:0 9px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dk .lg{background:color-mix(in srgb,var(--t) 38%,#15171d);color:#fff}.lt .lg{background:color-mix(in srgb,var(--t) 75%,#fff);color:#17202e}
 .lg.again{opacity:.65;font-weight:600}.lg[data-ffold]{cursor:pointer}
@@ -1006,12 +1024,17 @@ class ShutterPlanCardEditor extends HTMLElement {
       `<em>Stärke der Hervorhebung</em><div class="range"><input type="range" min="0" max="100" value="${c.highlight_strength}" class="pos int" style="--p:${c.highlight_strength}%" data-hlstr aria-label="Stärke">${this._pv('h', 'strength', c.highlight_strength, 'Stärke der Hervorhebung')}</div>${this._pvPanel('h', 'strength')}`;
 
     const perFloor = floors.map((f, i) => {
-      const n = spEsc(f.name), col = c.floor_color?.[f.name] || '';
-      return `<div class="card pad"><strong>${n}</strong><em>Reihenfolge</em><div class="acts"><button data-forder="${n}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>Nach oben</button><button data-forder="${n}" data-dir="1" ${i === floors.length - 1 ? 'disabled' : ''}>Nach unten</button></div>` +
+      const n = spEsc(f.name), col = c.floor_color?.[f.name] || '', open = this._fopen?.has(f.name), copen = this._fcopen?.has(f.name);
+      const shown = col || (c.floor_tone === 'same' ? '#8497B0' : SP_TONES[i % SP_TONES.length]);
+      const colorName = col ? (SP_FLOOR_COLORS.find(([, hex]) => hex === col)?.[0] || 'eigene') : 'Standard';
+      const sum = [`${c.floor_cols?.[f.name] || 'Standard'} Fenster je Zeile`, colorName, c.floor_flow && c.floor_right?.[f.name] ? 'rechtsbündig' : ''].filter(Boolean).join(', ');
+      const body = `<em>Reihenfolge</em><div class="acts"><button data-forder="${n}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>Nach oben</button><button data-forder="${n}" data-dir="1" ${i === floors.length - 1 ? 'disabled' : ''}>Nach unten</button></div>` +
         `<em>Fenster je Zeile</em>${this._chips(`data-fcols="${n}"`, c.floor_cols?.[f.name] || '', [['', 'Standard'], ...[1, 2, 3, 4, 5, 6].map((x) => [x, String(x)])])}` +
-        `<em>Farbe des Rahmens</em><div class="fsw">${[['Standard', ''], ...SP_FLOOR_COLORS].map(([name, hex]) => `<button data-fcolor="${n}" data-v="${hex}" class="${col === hex ? 'on' : ''}" ${hex ? `style="background:${hex}"` : ''} aria-label="${name}">${name}</button>`).join('')}</div>` +
+        `<button class="colorfold" data-fcfold="${n}" aria-expanded="${!!copen}"><span>Farbe des Rahmens</span><s style="background:${shown}"></s>${spIcon(copen ? 'up' : 'down', 16)}</button>` +
+        (copen ? `<div class="fsw">${[['Standard', ''], ...SP_FLOOR_COLORS].map(([name, hex]) => `<button data-fcolor="${n}" data-v="${hex}" class="${col === hex ? 'on' : ''}" ${hex ? `style="background:${hex}"` : ''} aria-label="${name}">${name}</button>`).join('')}</div>` : '') +
         (c.floor_flow ? `<em>Letzte Zeile</em>${this._chips(`data-fright="${n}"`, c.floor_right?.[f.name] ? 'right' : 'left', [['left', 'Linksbündig'], ['right', 'Rechtsbündig']])}` : '') +
-        (c.floor_flow && i > 0 ? `<em>Beginn</em>${this._chips(`data-brk="${n}"`, c.floor_break?.[f.name] === 'new' ? 'new' : 'cont', [['cont', 'Fortlaufend'], ['new', 'Neue Zeile']])}` : '') + '</div>';
+        (c.floor_flow && i > 0 ? `<em>Beginn</em>${this._chips(`data-brk="${n}"`, c.floor_break?.[f.name] === 'new' ? 'new' : 'cont', [['cont', 'Fortlaufend'], ['new', 'Neue Zeile']])}` : '');
+      return `<div class="card pad"><button class="colorfold fhead" data-fopen="${n}" aria-expanded="${!!open}"><span><strong>${n}</strong><small>${spEsc(sum)}</small></span>${spIcon(open ? 'up' : 'down', 16)}</button>${open ? body : ''}</div>`;
     }).join('');
     const etagen = `<em>Anordnung ${info('data-finfo', this._finfo)}</em>` +
       (this._finfo ? '<p class="help">Fortlaufend: eine Etage beginnt nicht in einer neuen Zeile, sondern setzt die Reihe der vorigen fort. Jede Etage behält einen eigenen Rahmen mit ihrem Namen, auch wenn er mitten in der Zeile endet oder in der nächsten weitergeht. Die Etagentasten stehen dann oben gesammelt.<br><b>Verbinden:</b> geht eine Etage über mehrere Zeilen, bilden die Teile einen durchgehenden Rahmen, soweit sie übereinander liegen.<br><b>Letzte Zeile rechtsbündig:</b> je Etage unter Je Etage anpassen; die letzte Zeile der Etage schließt rechts mit dem Rest der Etage ab.<br><b>Wechselnd:</b> benachbarte Etagen haben abwechselnd andere Pastelltöne.<br><b>Einheitlich:</b> alle Rahmen im gleichen Ton.<br><b>Je Etage anpassen:</b> Reihenfolge, Fenster je Zeile (1 bis 6, unabhängig vom Standard), Rahmenfarbe und bei fortlaufend, ob die Etage in der Reihe oder in einer neuen Zeile beginnt.</p>' : '') +
@@ -1157,6 +1180,9 @@ class ShutterPlanCardEditor extends HTMLElement {
     });
     q('[data-grp]', 'click', (el) => { const g = (this._grp ??= new Set(['karte'])); if (g.has(el.dataset.grp)) g.delete(el.dataset.grp); else g.add(el.dataset.grp); this._render(); });
     q('[data-advfold]', 'click', () => { this._adv = !this._adv; this._render(); });
+    const flip = (key, name) => { const set = (this[key] ??= new Set()); if (set.has(name)) set.delete(name); else set.add(name); this._render(); };
+    q('[data-fopen]', 'click', (el) => flip('_fopen', el.dataset.fopen));
+    q('[data-fcfold]', 'click', (el) => flip('_fcopen', el.dataset.fcfold));
     q('[data-forder]', 'click', (el) => {
       const names = this._floorsUsed().map((f) => f.name), i = names.indexOf(el.dataset.forder), j = i + Number(el.dataset.dir);
       if (j < 0 || j >= names.length) return;
@@ -1249,6 +1275,7 @@ input[type=text],select{box-sizing:border-box;width:100%;font:inherit;color:var(
 option{background:var(--card-background-color,#222);color:var(--primary-text-color,#eee)}
 .link{background:none;color:#5B9BD5;padding:4px 2px 10px}.err{color:var(--error-color)}
 .pv{flex:none;min-width:58px;padding:6px 8px;font-size:13px;font-variant-numeric:tabular-nums}
+.fhead{margin-top:0}.fhead span{display:flex;flex-direction:column}.fhead strong{font-size:14px}.fhead+em{margin-top:8px}
 .anchor{position:relative;height:0;z-index:6}.card:has(.anchor){overflow:visible}
 .wpe{position:absolute;right:0;top:6px;box-sizing:border-box;width:min(240px,100%);border-radius:18px;padding:12px;background:var(--card-background-color,#1c1c1c);box-shadow:0 10px 30px #0009,0 0 0 1px var(--divider-color,#8884);text-align:center}
 .wpe .ph{display:flex;justify-content:space-between;align-items:center}.wpe .ph .x{background:none;font-size:22px;padding:0 6px;line-height:1}
