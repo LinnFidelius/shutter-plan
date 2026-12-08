@@ -37,7 +37,7 @@ function spOutline(rs) {
   }
   return d + 'Z';
 }
-const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, fav_place: 'top', fav_on_closed: true, fav_on_open: true, fav_floor_keep: true, fav_star: false, popup_extras: false, floor_flow: false, floor_break: {}, floor_order: [], floor_cols: {}, floor_color: {}, floor_tone: 'alt', floor_join: true, floor_right: {}, safety_auto_mode: '' };
+const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, fav_place: 'top', fav_on_closed: true, fav_on_open: true, fav_floor_keep: true, fav_star: false, popup_extras: false, floor_flow: false, floor_break: {}, floor_order: [], floor_cols: {}, floor_color: {}, floor_tone: 'alt', floor_join: true, floor_right: {}, floor_lead: {}, safety_auto_mode: '' };
 const SP_TONES = ['#9AC1E4', '#CCCCFF'];
 const SP_FLOOR_COLORS = [['Blau', '#9AC1E4'], ['Lila', '#CCCCFF'], ['Gelb', '#FFE8A2'], ['Grün', '#C6E0B4'], ['Rosa', '#FFCCFF'], ['Orange', '#F8CBAD'], ['Türkis', '#CCFFFF'], ['Grau', '#EDEDED']];
 /* Own floor order first (as saved), floors not listed keep their position after it. */
@@ -499,7 +499,18 @@ class ShutterPlanCard extends HTMLElement {
             return;
           }
           const segs = [];
-          ids.forEach((id) => {
+          /* Incomplete row on top: it takes the right end of the free space, the rows below are complete. */
+          let rest = ids;
+          const rem = cfg.floor_lead?.[f.name] === 'start' && ids.length > k ? ids.length % k : 0;
+          if (rem) {
+            const pw = rem * w;
+            room(pw);
+            const st = lim - pw;
+            segs.push({ row, start: st, end: lim, ids: ids.slice(0, rem).map((id, j) => [id, st + j * w]) });
+            nextRow();
+            rest = ids.slice(rem);
+          }
+          rest.forEach((id) => {
             room(w);
             const last = segs[segs.length - 1];
             if (last && last.row === row) { last.end = o + w; last.ids.push([id, o]); } else segs.push({ row, start: o, end: o + w, ids: [[id, o]] });
@@ -1062,11 +1073,12 @@ class ShutterPlanCardEditor extends HTMLElement {
       const n = spEsc(f.name), col = c.floor_color?.[f.name] || '', copen = this._fcopen?.has(f.name);
       const shown = col || (c.floor_tone === 'same' ? '#8497B0' : SP_TONES[i % SP_TONES.length]);
       const colorName = col ? (SP_FLOOR_COLORS.find(([, hex]) => hex === col)?.[0] || 'eigene') : 'Standard';
-      const sum = [`${c.floor_cols?.[f.name] || 'Standard'} Fenster je Zeile`, colorName, c.floor_flow && c.floor_right?.[f.name] ? 'rechtsbündig' : ''].filter(Boolean).join(', ');
+      const sum = [`${c.floor_cols?.[f.name] || 'Standard'} Fenster je Zeile`, colorName, c.floor_flow && c.floor_right?.[f.name] ? 'rechtsbündig' : '', c.floor_flow && c.floor_lead?.[f.name] ? 'Teilzeile oben' : ''].filter(Boolean).join(', ');
       const body = `<em>Reihenfolge</em><div class="acts"><button data-forder="${n}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>Nach oben</button><button data-forder="${n}" data-dir="1" ${i === floors.length - 1 ? 'disabled' : ''}>Nach unten</button></div>` +
         `<em>Fenster je Zeile</em>${this._chips(`data-fcols="${n}"`, c.floor_cols?.[f.name] || '', [['', 'Standard'], ...[1, 2, 3, 4, 5, 6].map((x) => [x, String(x)])])}` +
         `<button class="colorfold" data-fcfold="${n}" aria-expanded="${!!copen}"><span>Farbe des Rahmens</span><s style="background:${shown}"></s>${spIcon(copen ? 'up' : 'down', 16)}</button>` +
         (copen ? `<div class="fsw">${[['Standard', ''], ...SP_FLOOR_COLORS].map(([name, hex]) => `<button data-fcolor="${n}" data-v="${hex}" class="${col === hex ? 'on' : ''}" ${hex ? `style="background:${hex}"` : ''} aria-label="${name}">${name}</button>`).join('')}</div>` : '') +
+        (c.floor_flow ? `<em>Unvollständige Zeile</em>${this._chips(`data-flead="${n}"`, c.floor_lead?.[f.name] ? 'start' : 'end', [['end', 'Unten'], ['start', 'Oben, rechts']])}` : '') +
         (c.floor_flow ? `<em>Letzte Zeile</em>${this._chips(`data-fright="${n}"`, c.floor_right?.[f.name] ? 'right' : 'left', [['left', 'Linksbündig'], ['right', 'Rechtsbündig']])}` : '') +
         (c.floor_flow && i > 0 ? `<em>Beginn</em>${this._chips(`data-brk="${n}"`, c.floor_break?.[f.name] === 'new' ? 'new' : 'cont', [['cont', 'Fortlaufend'], ['new', 'Neue Zeile']])}` : '');
       return `<div class="card pad"><div class="fhead2"><strong>${n}</strong><small>${spEsc(sum)}</small></div>${body}</div>`;
@@ -1227,6 +1239,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-fcolor]', 'click', (el) => { const m = { ...(this._config.floor_color || {}) }; if (el.dataset.v) m[el.dataset.fcolor] = el.dataset.v; else delete m[el.dataset.fcolor]; this._set('floor_color', m); });
     q('[data-flow]', 'change', (el) => this._set('floor_flow', el.checked));
     q('[data-fjoin]', 'change', (el) => this._set('floor_join', el.checked));
+    q('[data-flead]', 'click', (el) => { const m = { ...(this._config.floor_lead || {}) }; if (el.dataset.v === 'start') m[el.dataset.flead] = 'start'; else delete m[el.dataset.flead]; this._set('floor_lead', m); });
     q('[data-fright]', 'click', (el) => { const m = { ...(this._config.floor_right || {}) }; if (el.dataset.v === 'right') m[el.dataset.fright] = true; else delete m[el.dataset.fright]; this._set('floor_right', m); });
     q('[data-popupex]', 'change', (el) => this._set('popup_extras', el.checked));
     q('[data-finfo]', 'click', () => { this._finfo = !this._finfo; this._render(); });
