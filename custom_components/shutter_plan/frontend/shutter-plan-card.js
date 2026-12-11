@@ -207,6 +207,9 @@ const spKeep = (cfg, covers, id) => {
 };
 /* Same switch, named after where the favorites stand. */
 const spKeepLabel = (cfg) => (cfg.fav_place === 'floor' ? 'Zugeklappt sichtbar' : 'Im Favoritenbereich');
+/* What a tap on the header folds: nothing, the favorites area or everything below (default).
+   Older settings (stages, click_head) are replaced by this choice. */
+const spHead = (cfg) => (['none', 'favs', 'all'].includes(cfg.head_tap) ? cfg.head_tap : 'all');
 const SP_SKIPS = [['none', 'Nie'], ['up', 'Bei Hoch'], ['down', 'Bei Runter'], ['all', 'Immer']];
 const spShort = (name) => name.replace(/^(Rollo|Rollladen)\s+/i, '');
 
@@ -355,11 +358,10 @@ class ShutterPlanCard extends HTMLElement {
   _openKey() { return `shutter-plan-open:${this._config.title}`; }
   _miniKey() { return `shutter-plan-mini:${this._config.title}`; }
   _favKey() { return `shutter-plan-favs:${this._config.title}`; }
-  /* Two stages. Header tap with the single windows folded: favorites in and out. With the single windows
-     open: everything below the header in and out, the next tap brings back what was open.
+  /* Header tap folds the favorites area or everything below, as chosen; the next tap brings back what was there.
      The arrow at "Einzelne Fenster" only folds the floors, never the favorites. */
-  _isMini() { return !!this._config.stages && !!this._mini; }
-  _favsHidden() { return !!this._config.stages && !!this._favHid; }
+  _isMini() { return spHead(this._config) === 'all' && !!this._mini; }
+  _favsHidden() { return spHead(this._config) === 'favs' && !!this._favHid; }
   getCardSize() { return this._isMini() ? 2 : this._open ? 10 : 3; }
   /* Per-device: collapsed floors. Favorites live in the integration, shared by all devices. */
   _store(key) { try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
@@ -379,8 +381,8 @@ class ShutterPlanCard extends HTMLElement {
     this._render();
   }
   _toggleMini() {
-    if (this._mini || this._open) this._mini = !this._mini;
-    else this._favHid = !this._favHid;
+    if (spHead(this._config) === 'favs') this._favHid = !this._favHid;
+    else this._mini = !this._mini;
     try { localStorage.setItem(this._miniKey(), this._mini ? '1' : '0'); localStorage.setItem(this._favKey(), this._favHid ? '1' : '0'); } catch (e) { /* storage blocked */ }
     this._render();
   }
@@ -640,7 +642,7 @@ class ShutterPlanCard extends HTMLElement {
       const closedFavs = !this._open && floorFav
         ? (flowOn ? flow(floors.filter((f) => f.ids.some((id) => kept.has(id))).map((f) => [f, idsOf(f, true), true])) : floors.filter((f) => f.ids.some((id) => kept.has(id))).map((f) => section(f, true)).join('')) : '';
       /* Header only plus the all-buttons (not the floor buttons) while folded down to the header. */
-      const mini = this._isMini(), headTap = cfg.stages || cfg.click_head;
+      const mini = this._isMini(), headTap = spHead(cfg) !== 'none';
       const global = cfg.buttons === 'floors' ? '' : top;
       body = `<div class="head ${headTap ? 'tap' : ''}" ${headTap ? 'data-hfold' : ''}><div class="orb">${spWindow(50)}</div><div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${moving ? `<b class="go">${moving} ${moving === 1 ? 'Rollladen fährt' : 'Rollläden fahren'} …</b>` : `${open} von ${ids.length} offen`}</i></div>
           ${inline ? bar() : ''}<button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin || d.auto_everyone ? '' : 'disabled'}><s></s>${inline ? 'Auto' : 'Automatik'}${d.enabled ? '' : ' aus'}</button></div>` +
@@ -782,7 +784,7 @@ class ShutterPlanCard extends HTMLElement {
     this.shadowRoot.querySelectorAll('input.sl').forEach((el) => (both && el.closest('.tile.tight') ? spUpright(el) : spSwipe(el)));
     all('input.sl', 'cancel', () => { this._dragging = false; });
     all('[data-fold]', 'click', () => this._toggleOpen());
-    all('[data-hfold]', 'click', (el, e) => { if (e.target.closest('button')) return; if (this._config.stages) this._toggleMini(); else this._toggleOpen(); });
+    all('[data-hfold]', 'click', (el, e) => { if (e.target.closest('button')) return; this._toggleMini(); });
     all('[data-ffold]', 'click', (el, e) => {
       if (e.target.closest('button, input, .swipe, .vs')) return;
       const n = el.dataset.ffold, list = this._shut(), next = list.includes(n) ? list.filter((x) => x !== n) : [...list, n];
@@ -1002,6 +1004,7 @@ class ShutterPlanCardEditor extends HTMLElement {
   }
   _set(key, value) {
     this._config = { ...this._config, [key]: value };
+    if (key === 'head_tap') { delete this._config.stages; delete this._config.click_head; }
     this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: this._config }, bubbles: true, composed: true }));
     this._render();
   }
@@ -1166,10 +1169,9 @@ class ShutterPlanCardEditor extends HTMLElement {
 
     const karte = `<em>Titel</em><input type="text" data-title value="${spEsc(c.title)}">` +
       pick('columns', 'Fenster je Zeile', [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)])) +
-      `<em>Aufklappen ${info('data-stinfo', this._stinfo)}</em>` +
-      (this._stinfo ? '<p class="help"><b>Zweistufig:</b> Der Pfeil bei Einzelne Fenster klappt nur die Etagen mit ihren Fenstern, der Favoritenbereich bleibt. Ein Tipp auf die Kopfzeile klappt bei zugeklappten Einzelfenstern nur die Favoriten (mit den Etagentasten oben) auf und zu, bei aufgeklappten Einzelfenstern alles darunter; der nächste Tipp holt die vorige Ansicht zurück. Jedes Gerät merkt sich seine Ansicht.<br><b>Klick auf die Kopfzeile</b> (ohne zweistufig): klappt die einzelnen Fenster auf und zu wie der Pfeil.</p>' : '') +
-      this._switch('data-stages', c.stages, 'Zweistufig: Kopfzeile antippen klappt Favoriten bzw. alles darunter') +
-      (c.stages ? '' : this._switch('data-clickhead', c.click_head, 'Klick auf die Kopfzeile klappt die Fenster auf und zu'));
+      `<em>Kopfzeile antippen ${info('data-stinfo', this._stinfo)}</em>` +
+      (this._stinfo ? '<p class="help"><b>Alles darunter:</b> ein Tipp auf die Kopfzeile lässt nur Kopfzeile und Alle-Tasten stehen, der nächste Tipp holt die vorige Ansicht zurück.<br><b>Favoriten:</b> ein Tipp klappt nur den Favoritenbereich auf und zu.<br><b>Nichts:</b> die Kopfzeile reagiert nicht.<br>Der Pfeil bei Einzelne Fenster klappt immer nur die Etagen mit ihren Fenstern. Jedes Gerät merkt sich seine Ansicht.</p>' : '') +
+      this._chips('data-cfg="head_tap"', spHead(c), [['none', 'Nichts'], ['favs', 'Favoriten'], ['all', 'Alles darunter']]);
 
     const tasten = pick('buttons', 'Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk'], ['inline', 'Kompakt'], ['inline_slider', 'Kompakt + Slider']]) +
       (c.floor_flow ? '' : pick('floor_place', 'Etagenschalter', [['panel', 'In der Etage'], ['top', 'Oben gesammelt']])) +
@@ -1225,7 +1227,7 @@ class ShutterPlanCardEditor extends HTMLElement {
 
     const zugriff = this._switch('data-autoall', !!this._data.auto_everyone, 'Automatik-Schalter und Popup-Extras für alle Benutzer bedienbar (sonst nur Administratoren, wird sofort gespeichert)');
 
-    return this._group('karte', 'Karte', `${c.columns} Fenster je Zeile`, karte) +
+    return this._group('karte', 'Karte', `${c.columns} Fenster je Zeile, Kopfzeile: ${{ none: 'nichts', favs: 'Favoriten', all: 'alles darunter' }[spHead(c)]}`, karte) +
       this._group('tasten', 'Kopfzeile und Schutz', `${buttonsName}, Schutz ${c.safety === 'off' ? 'aus' : 'an'}`, tasten) +
       this._group('kacheln', 'Kacheln und Popup', `${controlsName}, Popup-Extras ${c.popup_extras ? 'an' : 'aus'}`, kacheln) +
       this._group('etagen', 'Etagen', c.floor_flow ? 'fortlaufend in der Reihe' : 'je Etage getrennt', etagen) +
@@ -1340,7 +1342,6 @@ class ShutterPlanCardEditor extends HTMLElement {
     q('[data-split]', 'click', (el) => { const k = '_split_' + el.dataset.split; this[k] = !this[k]; this._render(); });
     q('[data-title]', 'change', (el) => this._set('title', el.value));
     q('[data-cfg]', 'click', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.dataset.v) : el.dataset.v));
-    q('[data-clickhead]', 'change', (el) => this._set('click_head', el.checked));
     q('[data-clickfloor]', 'change', (el) => this._set('click_floor', el.checked));
     q('[data-brk]', 'click', (el) => {
       const map = { ...(this._config.floor_break || {}) };
@@ -1394,7 +1395,6 @@ class ShutterPlanCardEditor extends HTMLElement {
       this._set('fav_hidden', el.checked ? hidden : [...hidden, el.dataset.keep]);
     });
     q('[data-favcols]', 'click', (el) => this._set('fav_cols', Number(el.dataset.v) || 0));
-    q('[data-stages]', 'change', (el) => this._set('stages', el.checked));
     q('[data-stinfo]', 'click', () => { this._stinfo = !this._stinfo; this._render(); });
     q('[data-info]', 'click', () => { this._info = !this._info; this._render(); });
     q('[data-colorfold]', 'click', () => { this._colorOpen = !this._colorOpen; this._render(); });

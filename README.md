@@ -18,7 +18,7 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Slider überall greifbar (senkrechte Slider: Griff kurz halten), Blase mit dem Prozentwert beim Schieben; Finger deutlich vom Slider wegziehen (quer oder weit über ein Ende hinaus) bricht ab
 - Etagenschalter in der Etage oder oben gesammelt (sichtbar bei offener, geschlossener Karte oder immer)
 - Wahlweise Klick auf die Kopfkachel oder auf Etagenzeilen klappt auf und zu (Etagen merkt sich jedes Gerät)
-- Zweistufig (einschaltbar): Einzelne Fenster klappt nur die Etagen, der Favoritenbereich bleibt; Tipp auf die Kopfzeile klappt bei zugeklappten Einzelfenstern die Favoriten, bei aufgeklappten alles darunter, der nächste Tipp holt die vorige Ansicht zurück
+- Kopfzeile antippen (wählbar): klappt alles darunter (Standard) oder nur den Favoritenbereich, der nächste Tipp holt die vorige Ansicht zurück; Einzelne Fenster klappt immer nur die Etagen
 - Flache Zeilen (1 oder 2 Fenster je Zeile) zeigen immer den Stand: Prozentzahl, bei schmalen Zeilen mit Slider zusätzlich ein Streifen wie der Slider ohne Knopf
 - Favoriten sind immer farbig hervorgehoben: Schalter im Editor oder (einschaltbarer) Stern am Fenster, beides dasselbe und für alle Geräte; ganz oben (eigene Zahl Felder je Zeile) oder oben in der Etage; je Favorit wählbar, ob er im Favoritenbereich steht (sonst nur in seiner Etage hervorgehoben)
 - Stärke der Hervorhebung einstellbar: Slider, Scrollrad und freie Zahleneingabe
