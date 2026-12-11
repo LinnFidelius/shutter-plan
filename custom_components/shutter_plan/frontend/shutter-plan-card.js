@@ -532,7 +532,8 @@ class ShutterPlanCard extends HTMLElement {
       const above = gathered ? (cfg.buttons === 'floors' ? '' : top) + bars : (this._open && cfg.buttons === 'floors' ? '' : top);
       /* Favorites (always highlighted): at the very top or first in their floor. While the card or a floor is
          folded only the favorites set to stay visible show; with the card open the top block shows all of them. */
-      const favs = this._favSet = this._favs(), shut = this._shut();
+      /* Folded floors only count while folding floors is switched on; otherwise every floor is open. */
+      const favs = this._favSet = this._favs(), shut = cfg.click_floor ? this._shut() : [];
       const kept = new Set([...favs].filter((id) => this._keepShown(id)));
       const favK = [1, 2, 3, 4, 5, 6].includes(Number(cfg.fav_cols)) ? Number(cfg.fav_cols) : cols;
       const topIds = cfg.fav_place === 'floor' ? [] : this._open ? (cfg.fav_on_open ? [...favs] : []) : [...kept];
@@ -545,7 +546,8 @@ class ShutterPlanCard extends HTMLElement {
       const kOf = (name) => { const v = Number(cfg.floor_cols?.[name]); return v >= 1 && v <= 6 ? v : cols; };
       const section = (f, only) => {
         const ids = idsOf(f, only), tint = cfg.floor_color?.[f.name];
-        const bar = gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
+        /* A folded floor keeps its full controls (slider, up, stop, down) like the bars on top. */
+        const bar = !only && shut.includes(f.name) ? this._floorBar(f, true) : gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
         return `<section class="fl${tint ? ' tint' : ''}" ${tint ? `style="--t:${tint}"` : ''}>${bar}${ids.length ? this._grid(ids, kOf(f.name)) : ''}</section>`;
       };
       /* Floors continue in one row. Every floor is one frame: pieces in neighbouring rows that overlap
@@ -563,6 +565,13 @@ class ShutterPlanCard extends HTMLElement {
           if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && (o || lim < 60)) nextRow();
           const fold = cfg.click_floor && !only, tone = cfg.floor_color?.[f.name] || (cfg.floor_tone === 'same' ? '#8497B0' : SP_TONES[fi % SP_TONES.length]);
           const legend = (first) => `<span class="lg${first ? '' : ' again'}" ${fold && first ? `data-ffold="${spEsc(f.name)}"` : ''}>${spEsc(f.name)}${fold && first ? this._chev(f) : ''}</span>`;
+          if (!ids.length && !only && shut.includes(f.name)) {
+            if (o || lim < 60) nextRow();
+            gid += 1;
+            out += `<div class="ff only bar" data-g="${gid}" style="--t:${tone};grid-row:${row + 1};grid-column:1 / span 60">${this._floorBar(f, true)}</div>`;
+            nextRow();
+            return;
+          }
           if (!ids.length) {
             const cw = 60 / cols;
             room(cw);
@@ -910,7 +919,7 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .lg{position:absolute;left:12px;top:-15px;z-index:2;max-width:calc(100% - 24px);display:flex;align-items:center;gap:4px;box-sizing:border-box;height:19px;padding:0 9px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dk .lg{background:color-mix(in srgb,var(--t) 38%,#15171d);color:#fff}.lt .lg{background:color-mix(in srgb,var(--t) 75%,#fff);color:#17202e}
 .lg.again{opacity:.65;font-weight:600}.lg[data-ffold]{cursor:pointer}
-.ff.only{align-self:start;margin:0 calc(var(--g,14px) / 2)}.ff.only .lg{position:static;height:34px;max-width:none;background:none!important;border-radius:20px;padding:0 10px;justify-content:center}
+.ff.only.bar{z-index:1}.ff.only.bar .fb{padding:6px 4px 6px 12px}.ff.only{align-self:start;margin:0 calc(var(--g,14px) / 2)}.ff.only .lg{position:static;height:34px;max-width:none;background:none!important;border-radius:20px;padding:0 10px;justify-content:center}
 .pop.ex{width:min(340px,94vw);max-height:88vh;overflow-y:auto;text-align:left;overscroll-behavior:contain}.pop.ex .big{display:flex;justify-content:center}.pop.ex .big .win{width:64px;height:84px}.pop.ex .pc{text-align:center}
 .xt em{display:block;font-style:normal;font-size:11px;color:var(--mut);margin:12px 0 4px}.xt em:first-child{margin-top:14px;font-weight:700;letter-spacing:.2px}
 .chips{display:flex;gap:4px}.chips button{flex:1;min-width:0;padding:8px 2px;font-size:12px;border-radius:12px;background:var(--seg)}.chips button.sel{background:#5B9BD5;color:#000;font-weight:600}
