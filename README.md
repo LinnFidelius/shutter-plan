@@ -14,13 +14,17 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Je Fenster morgens und abends: automatisch, zu einer frei wählbaren Uhrzeit, teilweise oder nur manuell
 - Fenstertypen (ein- und zweiflügelig, klein, Tür, Terrassentür), siehe `icons/`
 - Anwesenheitsregel getrennt für morgens und abends: alle weg, jemand weg, jemand da, alle da oder immer
-- Je Fenster Knöpfe und Positionsregler, nach Stockwerken, 1 bis 6 je Zeile, einzelne hervorhebbar
+- Je Fenster Knöpfe und Slider, nach Stockwerken, 1 bis 6 je Zeile; bei 1 oder 2 je Zeile flache einzeilige Zeilen wie die Etagentasten, ab 3 Kacheln
+- Slider überall greifbar, Blase mit dem Prozentwert beim Schieben; Finger deutlich nach oben oder unten wegziehen bricht ab
 - Etagenschalter in der Etage oder oben gesammelt (sichtbar bei offener, geschlossener Karte oder immer)
 - Wahlweise Klick auf die Kopfkachel oder auf Etagenzeilen klappt auf und zu (Etagen merkt sich jedes Gerät)
-- Favoriten: Schalter im Editor oder (einschaltbarer) Stern an jeder Kachel, beides dasselbe und für alle Geräte; ganz oben oder oben in der Etage, bei zugeklappter oder offener Karte; bei zugeklappter Karte oder Etage (auch hervorgehobene Fenster) als flache einzeilige Zeile wie die Etagentasten bei 1 oder 2 Fenstern je Zeile (ab 3 bleiben es Kacheln); Einstellungen für Hervorhebung und Favoriten in einer Gruppe
-- Stärke der Hervorhebung einstellbar: Schieberegler, Scrollrad und freie Zahleneingabe
-- Popup eines Fensters (einschaltbar): Automation nur für dieses Fenster direkt in der Karte einstellen (morgens, abends, Uhrzeit per Scrollrad, Teilweise per Schieberegler, Scrollrad oder Zahl, bei Alle- und Etagentasten auslassen); bedienbar wie der Automatik-Schalter (nur Administratoren oder alle Benutzer)
+- Zweistufig (einschaltbar): zugeklappt Tasten und Favoriten, Einzelne Fenster öffnet alle Etagen; Tipp auf die Kopfzeile zeigt nur Kopfzeile und Alle-Tasten, der nächste Tipp holt die vorige Ansicht zurück
+- Favoriten sind immer farbig hervorgehoben: Schalter im Editor oder (einschaltbarer) Stern am Fenster, beides dasselbe und für alle Geräte; ganz oben (eigene Zahl Felder je Zeile) oder oben in der Etage; je Favorit wählbar, ob er zugeklappt sichtbar bleibt
+- Stärke der Hervorhebung einstellbar: Slider, Scrollrad und freie Zahleneingabe
+- Popup eines Fensters (einschaltbar): Automation nur für dieses Fenster direkt in der Karte einstellen (morgens, abends, Uhrzeit per Scrollrad, Teilweise per Slider, Scrollrad oder Zahl, bei Alle- und Etagentasten auslassen); bedienbar wie der Automatik-Schalter (nur Administratoren oder alle Benutzer)
 - Etagen wahlweise fortlaufend in der Reihe, jede Etage mit eigenem Rahmen und Namen; geht eine Etage über mehrere Zeilen, bilden die Teile einen durchgehenden Rahmen (abschaltbar), die letzte Zeile je Etage wahlweise rechtsbündig, die unvollständige Zeile wahlweise oben rechts (zwei Etagen greifen dann wie zwei L ineinander) (Rahmenfarbe wechselnd oder einheitlich; je Etage wählbar, ob sie fortlaufend oder in einer neuen Zeile beginnt); erweiterte Optionen je Etage: Reihenfolge, Fenster je Zeile, Rahmenfarbe
+- Sonderrollos: bei Alle- und Etagentasten nie, nur bei Hoch, nur bei Runter oder immer auslassen; Etagen-Slider lassen sie immer aus
+- Pulsieren beim Fahren folgt der Meldung aus Home Assistant (öffnet, schließt)
 - Automatik-Schalter wahlweise nur für Administratoren oder für alle Benutzer
 - Optionaler Tastenschutz (halten, zweimal tippen, wahlweise eines davon oder beides nacheinander); der Automatik-Schalter hat eine eigene Schutz-Auswahl (Wie oben, Aus oder eine der Stufen); frei wählbare Hervorhebungsfarbe
 - Beliebige cover-Entitäten per Suche hinzufügen

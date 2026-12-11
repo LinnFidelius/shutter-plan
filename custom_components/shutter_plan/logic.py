@@ -101,6 +101,20 @@ def timed_open(data: dict, now: datetime) -> list[str]:
     ]
 
 
+SKIPS = ("none", "up", "down", "all")
+
+
+def skip_of(cfg: dict) -> str:
+    """Which manual all/floor buttons leave this cover out: none, up, down or all.
+
+    Older settings only know the switch skip_all.
+    """
+    value = cfg.get("skip")
+    if value in SKIPS:
+        return value
+    return "all" if cfg.get("skip_all") else "none"
+
+
 def plan(covers: dict, action: str) -> dict:
     """Which covers to move. action: 'morning', 'evening', 'timed', 'timed_open', 'up', 'down'.
 
@@ -108,7 +122,7 @@ def plan(covers: dict, action: str) -> dict:
     """
     result: dict = {"open": [], "close": [], "position": {}, "raise": {}}
     for entity_id, cfg in covers.items():
-        if action in ("up", "down") and cfg.get("skip_all"):
+        if action in ("up", "down") and skip_of(cfg) in ("all", action):
             continue
         mode = cfg.get("evening", "manual")
         if action in ("morning", "timed_open", "up"):
@@ -136,6 +150,10 @@ def apply_extras(cfg: dict, changes: dict) -> dict:
     'open' only mirrors the morning rule for older settings, so keep it in step.
     """
     new = {**cfg, **changes}
+    if "skip" in changes:
+        new["skip_all"] = changes["skip"] == "all"
+    elif "skip_all" in changes:
+        new["skip"] = "all" if changes["skip_all"] else "none"
     if "morning" in changes:
         new["open"] = changes["morning"] != "manual"
     return new

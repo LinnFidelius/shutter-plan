@@ -38,6 +38,7 @@ COVER = vol.Schema(
         vol.Required("evening"): vol.In(MODES),
         vol.Optional("position", default=20): vol.All(int, vol.Range(0, 100)),
         vol.Optional("skip_all", default=False): bool,
+        vol.Optional("skip"): vol.In(logic.SKIPS),
         vol.Optional("favorite", default=False): bool,
         vol.Optional("morning"): vol.In(MORNING_MODES),
         vol.Optional("morning_time", default="07:00"): CLOCK,
@@ -56,6 +57,7 @@ EXTRAS = vol.Schema(
         vol.Optional("time"): CLOCK,
         vol.Optional("position"): vol.All(int, vol.Range(0, 100)),
         vol.Optional("skip_all"): bool,
+        vol.Optional("skip"): vol.In(logic.SKIPS),
     }
 )
 

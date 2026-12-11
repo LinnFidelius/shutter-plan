@@ -143,3 +143,19 @@ def test_apply_extras_keeps_open_in_step():
     assert new["open"] is False and new["skip_all"] is True and new["evening"] == "close"
     assert cfg == {"open": True, "evening": "close"}
     assert logic.apply_extras(cfg, {"evening": "position", "position": 30})["open"] is True
+
+
+def test_skip_by_direction():
+    covers = {
+        "cover.up": {"open": True, "evening": "close", "skip": "up"},
+        "cover.down": {"open": True, "evening": "close", "skip": "down"},
+        "cover.all": {"open": True, "evening": "close", "skip_all": True},
+        "cover.none": {"open": True, "evening": "close", "skip": "none", "skip_all": True},
+    }
+    assert sorted(logic.plan(covers, "up")["open"]) == ["cover.down", "cover.none"]
+    assert sorted(logic.plan(covers, "down")["close"]) == ["cover.none", "cover.up"]
+    assert len(logic.plan(covers, "evening")["close"]) == 4
+    new = logic.apply_extras({"open": True, "evening": "close"}, {"skip": "all"})
+    assert new["skip_all"] is True
+    new = logic.apply_extras(new, {"skip": "down"})
+    assert new["skip_all"] is False and new["skip"] == "down"
