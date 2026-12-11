@@ -79,20 +79,22 @@ const spUpright = (input) => {
   box.innerHTML = '<span class="tr"><i></i><b></b></span><span class="bub"></span>';
   box.append(input);
   input.hidden = true;
-  const track = box.firstChild, knob = track.lastChild, bub = box.lastChild;
+  const track = box.firstChild, knob = track.lastChild, bub = box.querySelector('.bub');
   const paint = () => {
     box.style.setProperty('--v', `${input.value}%`);
+    box.style.setProperty('--vn', input.value);
     bub.textContent = start?.off ? 'Abbrechen' : `${input.value} %`;
     box.classList.toggle('off', !!start?.off);
   };
-  paint();
   let start = null, timer = null;
+  paint();
   /* Follow the finger on the window, so leaving the small knob does not end the drag. */
   const move = (e) => {
     if (!start) return;
     if (!start.on) { if (Math.abs(e.clientY - start.y) > 8) end(); return; }
-    start.off = Math.abs(e.clientX - start.x) > SP_CANCEL;
-    input.value = start.off ? start.v : Math.round(Math.max(0, Math.min(100, start.v + ((start.y - e.clientY) / track.clientHeight) * 100)));
+    const r = track.getBoundingClientRect();
+    start.off = Math.abs(e.clientX - start.x) > SP_CANCEL || e.clientY < r.top - SP_CANCEL || e.clientY > r.bottom + SP_CANCEL;
+    input.value = start.off ? start.v : Math.round(Math.max(0, Math.min(100, start.v + ((start.y - e.clientY) / Math.max(track.clientHeight, SP_SPAN)) * 100)));
     paint();
     input.dispatchEvent(new Event('input'));
   };
@@ -107,14 +109,16 @@ const spUpright = (input) => {
     e.preventDefault();
     start = { x: e.clientX, y: e.clientY, v: Number(input.value), on: false, off: false };
     listen('addEventListener');
-    timer = setTimeout(() => { if (start) { start.on = true; box.classList.add('on'); paint(); } }, 180);
+    timer = setTimeout(() => { if (start) { start.on = true; box.classList.add('on'); paint(); } }, 100);
   });
   knob.addEventListener('contextmenu', (e) => e.preventDefault());
 };
 /* Sideways slider: grab it anywhere on the bar, the value moves relative to where it was.
-   While dragging a bubble shows the value; pulling the finger well above or below the bar
-   cancels (the bubble says so), coming back continues. */
+   While dragging a bubble shows the value; pulling the finger well above or below the bar, or well past
+   one of its ends, cancels (the bubble says so), coming back continues. */
 const SP_CANCEL = 60;
+/* Short sliders get at least this many pixels for 0 to 100 %, so one percent is about two pixels and easy to hit. */
+const SP_SPAN = 200;
 const spSwipe = (input) => {
   if (input.disabled) return;
   const box = document.createElement('span');
@@ -148,8 +152,9 @@ const spSwipe = (input) => {
       box.setPointerCapture?.(e.pointerId);
       box.classList.add('on');
     }
-    start.off = Math.abs(e.clientY - start.y) > SP_CANCEL;
-    input.value = start.off ? start.v : Math.round(Math.max(0, Math.min(100, start.v + ((flip ? start.x - e.clientX : e.clientX - start.x) / box.clientWidth) * 100)));
+    const r = box.getBoundingClientRect();
+    start.off = Math.abs(e.clientY - start.y) > SP_CANCEL || e.clientX < r.left - SP_CANCEL || e.clientX > r.right + SP_CANCEL;
+    input.value = start.off ? start.v : Math.round(Math.max(0, Math.min(100, start.v + ((flip ? start.x - e.clientX : e.clientX - start.x) / Math.max(box.clientWidth, SP_SPAN)) * 100)));
     show();
     input.dispatchEvent(new Event('input'));
   });
@@ -885,9 +890,9 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 @container (max-width:199px){.fr{padding-left:9px;gap:4px}.fr .fn{font-size:11.5px}.fr .seg{width:72px}.fr .seg button{height:30px}.fr.s .fn{flex-basis:50%}}
 .grid.tg{gap:4px}.tile.tight{padding-left:2px;padding-right:2px;min-width:0}.tile.tight .seg{flex-direction:column;display:flex}.tile.tight .nm,.tile.tight .pc{font-size:10px}.tile.tight mark{font-size:8px;padding:1px 3px}.fl.tint{background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent)}
 .swipe{position:relative;display:block;touch-action:pan-y;cursor:pointer}
-.bub{display:none;position:absolute;bottom:calc(100% + 4px);transform:translateX(-50%);z-index:5;padding:3px 9px;border-radius:10px;background:#5B9BD5;color:#000;font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;box-shadow:0 4px 12px #0006;pointer-events:none}
+.bub{display:none;position:absolute;bottom:calc(100% + 14px);transform:translateX(-50%);z-index:5;padding:3px 9px;border-radius:10px;background:#5B9BD5;color:#000;font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;box-shadow:0 4px 12px #0006;pointer-events:none}
 .on>.bub{display:block}.off>.bub{background:#FF9999}.off .sl{opacity:.45}
-.vs>.bub{bottom:auto;top:50%;left:auto;right:calc(50% + 16px);transform:translateY(-50%)}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
+.vs>.bub{top:auto;bottom:calc(11px + (100% - 22px) * var(--vn) / 100);left:auto;right:calc(50% + 16px);transform:translateY(50%)}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
 .sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),var(--seg) calc(100% - var(--p)))}
 .sl::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:20px;border-radius:6px;background:#fff;box-shadow:0 0 4px #0008}
 .sl::-moz-range-thumb{width:14px;height:20px;border:0;border-radius:6px;background:#fff;box-shadow:0 0 4px #0008}
@@ -1360,7 +1365,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     });
     /* Visible while folded, per favorite; the first change turns the older card-wide switches into this list. */
     q('[data-keep]', 'change', (el) => {
-      const c = { ...SP_DEFAULTS, ...this._config }, ids = Object.keys(d.covers);
+      const c = { ...SP_DEFAULTS, ...this._config }, ids = Object.keys(d.covers).filter((id) => d.covers[id].favorite || c.highlight.includes(id));
       const hidden = ids.filter((id) => !spKeep(c, d.covers, id)).filter((id) => id !== el.dataset.keep);
       this._set('fav_hidden', el.checked ? hidden : [...hidden, el.dataset.keep]);
     });
