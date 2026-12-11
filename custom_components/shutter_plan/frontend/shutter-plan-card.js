@@ -527,7 +527,7 @@ class ShutterPlanCard extends HTMLElement {
         : `<div class="all"><button class="up" data-move="up">${spIcon('up')} Alle hoch</button><button class="dn" data-move="down">${spIcon('down')} Alle runter</button></div>`;
       const flowOn = !!cfg.floor_flow;
       const gathered = cfg.floor_place === 'top' || flowOn;
-      const bars = gathered && (cfg.floor_show === 'both' || (cfg.floor_show === 'open') === !!this._open)
+      const bars = gathered && selected.length && (cfg.floor_show === 'both' || (cfg.floor_show === 'open') === !!this._open)
         ? `<div class="stack">${selected.map((f) => this._floorBar(f)).join('')}</div>` : '';
       const above = gathered ? (cfg.buttons === 'floors' ? '' : top) + bars : (this._open && cfg.buttons === 'floors' ? '' : top);
       /* Favorites (always highlighted): at the very top or first in their floor. While the card or a floor is
@@ -546,8 +546,9 @@ class ShutterPlanCard extends HTMLElement {
       const kOf = (name) => { const v = Number(cfg.floor_cols?.[name]); return v >= 1 && v <= 6 ? v : cols; };
       const section = (f, only) => {
         const ids = idsOf(f, only), tint = cfg.floor_color?.[f.name];
-        /* A folded floor keeps its full controls (slider, up, stop, down) like the bars on top. */
-        const bar = !only && shut.includes(f.name) ? this._floorBar(f, true) : gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
+        /* Every floor (open or folded) heads with the same compact bar: name, slider, up, stop, down,
+           so folding a floor never changes the height of its head. */
+        const bar = !only ? this._floorBar(f, cfg.click_floor) : gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
         return `<section class="fl${tint ? ' tint' : ''}" ${tint ? `style="--t:${tint}"` : ''}>${bar}${ids.length ? this._grid(ids, kOf(f.name)) : ''}</section>`;
       };
       /* Floors continue in one row. Every floor is one frame: pieces in neighbouring rows that overlap
@@ -1210,7 +1211,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     const zugriff = this._switch('data-autoall', !!this._data.auto_everyone, 'Automatik-Schalter und Popup-Extras für alle Benutzer bedienbar (sonst nur Administratoren, wird sofort gespeichert)');
 
     return this._group('karte', 'Karte', `${c.columns} Fenster je Zeile`, karte) +
-      this._group('tasten', 'Tasten und Schutz', `${buttonsName}, Schutz ${c.safety === 'off' ? 'aus' : 'an'}`, tasten) +
+      this._group('tasten', 'Kopfzeile und Schutz', `${buttonsName}, Schutz ${c.safety === 'off' ? 'aus' : 'an'}`, tasten) +
       this._group('kacheln', 'Kacheln und Popup', `${controlsName}, Popup-Extras ${c.popup_extras ? 'an' : 'aus'}`, kacheln) +
       this._group('etagen', 'Etagen', c.floor_flow ? 'fortlaufend in der Reihe' : 'je Etage getrennt', etagen) +
       this._group('favoriten', 'Favoriten', `${favCount ? `${favCount} Favoriten` : 'keine Favoriten'}, Hervorhebung ${c.highlight_strength} %`, favoriten + hervor) +
