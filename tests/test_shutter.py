@@ -162,14 +162,15 @@ def test_skip_by_direction():
     assert new["skip_all"] is False and new["skip"] == "down"
 
 
-def test_buttons_ignore_automation_and_partial():
+def test_buttons_ignore_automation_unless_like_auto():
     covers = {
         "cover.hand": {"open": False, "evening": "manual", "morning": "manual", "skip": "down"},
-        "cover.part": {"open": False, "evening": "manual", "morning": "manual", "skip": "partial",
+        "cover.like": {"open": True, "evening": "position", "morning": "manual", "skip": "auto",
                        "morning_position": 60, "position": 30},
+        "cover.time": {"open": True, "evening": "midnight", "morning": "time", "skip": "auto"},
     }
     up = logic.plan(covers, "up")
-    assert up["open"] == ["cover.hand"] and up["raise"] == {"cover.part": 60}
+    assert up["open"] == ["cover.hand", "cover.time"] and up["raise"] == {}
     down = logic.plan(covers, "down")
-    assert down["close"] == [] and down["position"] == {"cover.part": 30}
-    assert logic.plan(covers, "morning")["open"] == [] and logic.plan(covers, "evening")["close"] == []
+    assert down["close"] == ["cover.time"] and down["position"] == {"cover.like": 30}
+    assert logic.skip_of({"skip": "partial"}) == "auto"

@@ -101,16 +101,18 @@ def timed_open(data: dict, now: datetime) -> list[str]:
     ]
 
 
-SKIPS = ("none", "up", "down", "all", "partial")
+SKIPS = ("none", "up", "down", "all", "auto", "partial")
 
 
 def skip_of(cfg: dict) -> str:
     """How the manual all/floor buttons treat this cover: none (normal), up/down/all (left out)
-    or partial (only to its partial values, like the automation).
+    or auto (exactly like its automation settings).
 
-    Older settings only know the switch skip_all.
+    Older settings only know the switch skip_all; 'partial' (0.20.0) means auto.
     """
     value = cfg.get("skip")
+    if value == "partial":
+        return "auto"
     if value in SKIPS:
         return value
     return "all" if cfg.get("skip_all") else "none"
@@ -128,11 +130,17 @@ def plan(covers: dict, action: str) -> dict:
             skip = skip_of(cfg)
             if skip in ("all", action):
                 continue
-            if skip == "partial":
-                if action == "up":
-                    result["raise"][entity_id] = int(cfg.get("morning_position", 50))
-                else:
-                    result["position"][entity_id] = int(cfg.get("position", 20))
+            target: int | None = None
+            if skip == "auto":
+                # Exactly like the automation: manual stays, partial only to its value.
+                rule = morning_mode(cfg) if action == "up" else cfg.get("evening", "manual")
+                if rule == "manual":
+                    continue
+                if rule == "position":
+                    key, default = ("morning_position", 50) if action == "up" else ("position", 20)
+                    target = int(cfg.get(key, default))
+            if target is not None:
+                result["raise" if action == "up" else "position"][entity_id] = target
             else:
                 result["open" if action == "up" else "close"].append(entity_id)
             continue

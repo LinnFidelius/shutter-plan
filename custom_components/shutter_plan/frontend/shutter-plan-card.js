@@ -197,9 +197,18 @@ const spHue = (h) => '#' + [0, 8, 4].map((n) => Math.round(255 * (0.75 - 0.25 * 
 /* Buttons that move a shutter; stop is never guarded. */
 const SP_GUARDED = '[data-move], [data-auto], [data-svc]:not([data-svc="stop_cover"])';
 const spMorning = (c) => c.morning || (c.open ? 'auto' : 'manual');
-/* How the all/floor buttons treat a cover: none (normal), up/down/all (left out) or partial
-   (only to its partial values, like the automation). Older settings: skip_all. */
-const spSkip = (c) => (['none', 'up', 'down', 'all', 'partial'].includes(c?.skip) ? c.skip : c?.skip_all ? 'all' : 'none');
+/* How the all/floor buttons and floor sliders treat a cover: none (normal), up/down/all (left out)
+   or auto (exactly like its automation settings). Older settings: skip_all; partial (0.20.0) = auto. */
+const spSkip = (c) => (c?.skip === 'partial' ? 'auto' : ['none', 'up', 'down', 'all', 'auto'].includes(c?.skip) ? c.skip : c?.skip_all ? 'all' : 'none');
+/* What the buttons do with one cover in one direction: null (stays), 'full' or a partial target in %. */
+const spBtn = (c, dir) => {
+  const skip = spSkip(c);
+  if (skip === 'all' || skip === dir) return null;
+  if (skip !== 'auto') return 'full';
+  const rule = dir === 'up' ? spMorning(c) : c.evening;
+  if (rule === 'manual') return null;
+  return rule === 'position' ? (dir === 'up' ? (c.morning_position ?? 50) : (c.position ?? 20)) : 'full';
+};
 /* Favorite stays visible while folded; older settings decided this card-wide (fav_on_closed, highlight_always). */
 const spKeep = (cfg, covers, id) => {
   if (Array.isArray(cfg.fav_hidden)) return !cfg.fav_hidden.includes(id);
@@ -211,7 +220,7 @@ const spKeepLabel = (cfg) => (cfg.fav_place === 'floor' ? 'Zugeklappt sichtbar' 
 /* What a tap on the header folds: nothing, the favorites area or everything below (default).
    Older settings (stages, click_head) are replaced by this choice. */
 const spHead = (cfg) => (['none', 'favs', 'all'].includes(cfg.head_tap) ? cfg.head_tap : 'all');
-const SP_SKIPS = [['none', 'Normal'], ['up', 'Nicht hoch'], ['down', 'Nicht runter'], ['all', 'Nie'], ['partial', 'Teilweise']];
+const SP_SKIPS = [['none', 'Normal'], ['up', 'Nicht hoch'], ['down', 'Nicht runter'], ['all', 'Nie'], ['auto', 'Wie Auto']];
 const spShort = (name) => name.replace(/^(Rollo|Rollladen)\s+/i, '');
 
 /* Endless scroll wheel (hours, minutes): the numbers repeat, at rest it jumps back to the middle copy unnoticed. */
@@ -444,7 +453,13 @@ class ShutterPlanCard extends HTMLElement {
     this._render();
   }
   /* Covers an all/floor button moves in this direction. */
-  _targets(ids, dir) { return ids.filter((id) => !['all', dir].includes(spSkip(this._data.covers[id]))); }
+  /* Covers a button really moves: partial targets only towards their value, like the automation. */
+  _targets(ids, dir) {
+    return ids.filter((id) => {
+      const t = spBtn(this._data.covers[id], dir);
+      return t === 'full' || (typeof t === 'number' && (dir === 'up' ? this._pos(id) < t : this._pos(id) > t));
+    });
+  }
 
   _controls(id, kind) {
     const s = this._hass.states[id];
@@ -495,9 +510,9 @@ class ShutterPlanCard extends HTMLElement {
   /* Flat rows only for one or two windows per line; from three on the tiles stay as before. */
   _frs(ids, k = this._cols()) { return `<div class="frs" style="--n:${k}">${ids.map((id) => this._flat(id)).join('')}</div>`; }
 
-  /* Covers the floor slider may move: position support and normal at the buttons (special covers stay out). */
+  /* Covers the floor slider may move: position support and not left out completely at the buttons. */
   _slidable(ids) {
-    return ids.filter((id) => ((this._hass.states[id]?.attributes.supported_features ?? 0) & 4) && spSkip(this._data.covers[id]) === 'none');
+    return ids.filter((id) => ((this._hass.states[id]?.attributes.supported_features ?? 0) & 4) && spSkip(this._data.covers[id]) !== 'all');
   }
   _fl(name) { return this._floors.find((f) => f.name === name) || { name, ids: Object.keys(this._data.covers) }; }
 
@@ -701,7 +716,6 @@ class ShutterPlanCard extends HTMLElement {
       <em>Abends</em>${chips('evening', c.evening, [['close', 'Auto'], ['midnight', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
       ${c.evening === 'midnight' ? clock('time', et, 'Schließt um') : ''}${c.evening === 'position' ? range('position', ep, 'Schließt bis') : ''}
       <em class="sec">Bei Alle- und Etagentasten</em>${chips('skip', spSkip(c), SP_SKIPS).replace('class="chips"', 'class="chips c5"')}
-      ${spSkip(c) === 'partial' && morning !== 'position' ? '<em>Hoch bis (wie Teilweise morgens)</em>' + range('morning_position', mp, 'Öffnet bis') : ''}${spSkip(c) === 'partial' && c.evening !== 'position' ? '<em>Runter bis (wie Teilweise abends)</em>' + range('position', ep, 'Schließt bis') : ''}
       ${this._xerr ? `<p class="err">${spEsc(this._xerr)}</p>` : ''}</div>`;
   }
   /* Floating time picker over the popup; nothing behind it moves. */
@@ -810,8 +824,7 @@ class ShutterPlanCard extends HTMLElement {
     all('[data-move]', 'click', (el) => {
       const floor = this._floors.find((f) => f.name === el.dataset.floor);  // none = all windows
       const rules = this._data.covers;
-      const ids = this._targets(floor ? floor.ids : Object.keys(rules), el.dataset.move)
-        .filter((id) => spSkip(rules[id]) !== 'partial' || (el.dataset.move === 'up' ? this._pos(id) < (rules[id].morning_position ?? 50) : this._pos(id) > (rules[id].position ?? 20)));
+      const ids = this._targets(floor ? floor.ids : Object.keys(rules), el.dataset.move);
       this._sent(ids, el.dataset.move);
       this._hass.callWS({ type: 'shutter_plan/move', direction: el.dataset.move, ...(floor ? { entities: floor.ids } : {}) }).catch(fail);
     });
@@ -823,10 +836,19 @@ class ShutterPlanCard extends HTMLElement {
     all('[data-fslide]', 'input', (el) => { this._dragging = true; el.style.setProperty('--p', `${el.value}%`); });
     all('[data-fslide]', 'change', (el) => {
       this._dragging = false;
-      const ids = this._slidable(this._fl(el.dataset.fslide).ids);
-      const pos = Number(el.value);
-      this._hass.callService('cover', 'set_cover_position', { entity_id: ids, position: pos });
-      ids.filter((id) => this._pos(id) !== pos).forEach((id) => this._sent([id], pos > this._pos(id) ? 'up' : 'down'));
+      const pos = Number(el.value), goals = new Map();
+      // Same rules as the floor buttons, per cover in its own direction; partial values cap the way.
+      this._slidable(this._fl(el.dataset.fslide).ids).forEach((id) => {
+        const cur = this._pos(id), dir = pos > cur ? 'up' : 'down';
+        if (pos === cur) return;
+        const t = spBtn(this._data.covers[id], dir);
+        if (t === null) return;
+        const goal = t === 'full' ? pos : dir === 'up' ? Math.min(pos, t) : Math.max(pos, t);
+        if (goal === cur || (dir === 'up' ? goal < cur : goal > cur)) return;
+        goals.set(goal, [...(goals.get(goal) || []), id]);
+        this._sent([id], dir);
+      });
+      goals.forEach((ids, goal) => this._hass.callService('cover', 'set_cover_position', { entity_id: ids, position: goal }));
     });
     all('[data-svc]', 'click', (el) => {
       this._hass.callService('cover', el.dataset.svc, { entity_id: el.dataset.id });
@@ -1098,8 +1120,6 @@ class ShutterPlanCardEditor extends HTMLElement {
         ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" dir="rtl" style="--p:${c.position ?? 20}%" data-pos="${id}" aria-label="Schließt bis">${this._pv('p', id, c.position ?? 20, 'Schließt bis')}</div>${this._pvPanel('p', id)}` : ''}
         ${this._floorChips(id)}
         <em class="sec">Bei Alle- und Etagentasten</em>${this._chips(`data-skip="${id}"`, spSkip(c), SP_SKIPS).replace('class="chips"', 'class="chips c5"')}
-        ${spSkip(c) === 'partial' && spMorning(c) !== 'position' ? `<em>Hoch bis (wie Teilweise morgens)</em><div class="range"><input type="range" min="0" max="100" value="${c.morning_position ?? 50}" class="pos" dir="rtl" style="--p:${c.morning_position ?? 50}%" data-mpos="${id}" aria-label="Öffnet bis">${this._pv('m', id, c.morning_position ?? 50, 'Öffnet bis')}</div>${this._pvPanel('m', id)}` : ''}
-        ${spSkip(c) === 'partial' && c.evening !== 'position' ? `<em>Runter bis (wie Teilweise abends)</em><div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" dir="rtl" style="--p:${c.position ?? 20}%" data-pos="${id}" aria-label="Schließt bis">${this._pv('p', id, c.position ?? 20, 'Schließt bis')}</div>${this._pvPanel('p', id)}` : ''}
         ${this._switch(`data-fav="${id}"`, hl, 'Favorit (hervorgehoben)')}
         ${hl ? `<div class="sub">${this._switch(`data-keep="${id}"`, spKeep({ ...SP_DEFAULTS, ...this._config }, this._data.covers, id), spKeepLabel({ ...SP_DEFAULTS, ...this._config }))}</div>` : ''}
         <em>Fenstertyp</em><div class="types">${Object.entries(SP_TYPES).map(([k, [label]]) => `<button data-type="${id}" data-v="${k}" class="${spType(this._config, id, name) === k ? 'sel' : ''}">${spWindow(70, k)}<span>${label}</span></button>`).join('')}</div>
@@ -1188,7 +1208,7 @@ class ShutterPlanCardEditor extends HTMLElement {
 
     const kacheln = pick('controls', 'Direkt in der Kachel', [['both', 'Beides'], ['buttons', 'Knöpfe'], ['slider', 'Slider'], ['none', 'Keine']]) +
       `<em>Popup beim Antippen ${info('data-pinfo', this._pinfo)}</em>` +
-      (this._pinfo ? '<p class="help">Tippst du ein Fenster an, erscheinen im Popup die Automation-Einstellungen nur für dieses Fenster: Morgens, Abends, Uhrzeit, Teilweise-Wert und Verhalten bei Alle- und Etagentasten (Normal, Nicht hoch, Nicht runter, Nie, Teilweise – Teilweise fährt wie die Automation nur bis zu den Teilweise-Werten). Änderungen gelten sofort. Wer das darf, bestimmt der Schalter Automatik-Schalter unter Zugriff: aus = nur Administratoren, an = alle Benutzer.</p>' : '') +
+      (this._pinfo ? '<p class="help">Tippst du ein Fenster an, erscheinen im Popup die Automation-Einstellungen nur für dieses Fenster: Morgens, Abends, Uhrzeit, Teilweise-Wert und Verhalten bei Alle- und Etagentasten sowie Etagen-Slidern (Normal, Nicht hoch, Nicht runter, Nie, Wie Auto – Wie Auto fährt genau wie für die Automation eingestellt). Änderungen gelten sofort. Wer das darf, bestimmt der Schalter Automatik-Schalter unter Zugriff: aus = nur Administratoren, an = alle Benutzer.</p>' : '') +
       this._switch('data-popupex', c.popup_extras, 'Automation-Extras im Popup einstellbar');
 
     const hervor = `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
