@@ -197,8 +197,9 @@ const spHue = (h) => '#' + [0, 8, 4].map((n) => Math.round(255 * (0.75 - 0.25 * 
 /* Buttons that move a shutter; stop is never guarded. */
 const SP_GUARDED = '[data-move], [data-auto], [data-svc]:not([data-svc="stop_cover"])';
 const spMorning = (c) => c.morning || (c.open ? 'auto' : 'manual');
-/* Which all/floor buttons leave a cover out: none, up, down or all (older settings: skip_all). */
-const spSkip = (c) => (['none', 'up', 'down', 'all'].includes(c?.skip) ? c.skip : c?.skip_all ? 'all' : 'none');
+/* How the all/floor buttons treat a cover: none (normal), up/down/all (left out) or partial
+   (only to its partial values, like the automation). Older settings: skip_all. */
+const spSkip = (c) => (['none', 'up', 'down', 'all', 'partial'].includes(c?.skip) ? c.skip : c?.skip_all ? 'all' : 'none');
 /* Favorite stays visible while folded; older settings decided this card-wide (fav_on_closed, highlight_always). */
 const spKeep = (cfg, covers, id) => {
   if (Array.isArray(cfg.fav_hidden)) return !cfg.fav_hidden.includes(id);
@@ -210,7 +211,7 @@ const spKeepLabel = (cfg) => (cfg.fav_place === 'floor' ? 'Zugeklappt sichtbar' 
 /* What a tap on the header folds: nothing, the favorites area or everything below (default).
    Older settings (stages, click_head) are replaced by this choice. */
 const spHead = (cfg) => (['none', 'favs', 'all'].includes(cfg.head_tap) ? cfg.head_tap : 'all');
-const SP_SKIPS = [['none', 'Nie'], ['up', 'Bei Hoch'], ['down', 'Bei Runter'], ['all', 'Immer']];
+const SP_SKIPS = [['none', 'Normal'], ['up', 'Nicht hoch'], ['down', 'Nicht runter'], ['all', 'Nie'], ['partial', 'Teilweise']];
 const spShort = (name) => name.replace(/^(Rollo|Rollladen)\s+/i, '');
 
 /* Endless scroll wheel (hours, minutes): the numbers repeat, at rest it jumps back to the middle copy unnoticed. */
@@ -494,9 +495,9 @@ class ShutterPlanCard extends HTMLElement {
   /* Flat rows only for one or two windows per line; from three on the tiles stay as before. */
   _frs(ids, k = this._cols()) { return `<div class="frs" style="--n:${k}">${ids.map((id) => this._flat(id)).join('')}</div>`; }
 
-  /* Covers the floor slider may move: position support, not marked "nur manuell", never left out by the buttons. */
+  /* Covers the floor slider may move: position support and normal at the buttons (special covers stay out). */
   _slidable(ids) {
-    return ids.filter((id) => ((this._hass.states[id]?.attributes.supported_features ?? 0) & 4) && this._data.covers[id].evening !== 'manual' && spSkip(this._data.covers[id]) === 'none');
+    return ids.filter((id) => ((this._hass.states[id]?.attributes.supported_features ?? 0) & 4) && spSkip(this._data.covers[id]) === 'none');
   }
   _fl(name) { return this._floors.find((f) => f.name === name) || { name, ids: Object.keys(this._data.covers) }; }
 
@@ -699,7 +700,8 @@ class ShutterPlanCard extends HTMLElement {
       ${morning === 'time' ? clock('morning_time', mt, 'Öffnet um') : ''}${morning === 'position' ? range('morning_position', mp, 'Öffnet bis') : ''}
       <em>Abends</em>${chips('evening', c.evening, [['close', 'Auto'], ['midnight', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
       ${c.evening === 'midnight' ? clock('time', et, 'Schließt um') : ''}${c.evening === 'position' ? range('position', ep, 'Schließt bis') : ''}
-      <em>Bei Alle- und Etagentasten auslassen</em>${chips('skip', spSkip(c), SP_SKIPS)}
+      <em class="sec">Bei Alle- und Etagentasten</em>${chips('skip', spSkip(c), SP_SKIPS).replace('class="chips"', 'class="chips c5"')}
+      ${spSkip(c) === 'partial' && morning !== 'position' ? '<em>Hoch bis (wie Teilweise morgens)</em>' + range('morning_position', mp, 'Öffnet bis') : ''}${spSkip(c) === 'partial' && c.evening !== 'position' ? '<em>Runter bis (wie Teilweise abends)</em>' + range('position', ep, 'Schließt bis') : ''}
       ${this._xerr ? `<p class="err">${spEsc(this._xerr)}</p>` : ''}</div>`;
   }
   /* Floating time picker over the popup; nothing behind it moves. */
@@ -809,7 +811,7 @@ class ShutterPlanCard extends HTMLElement {
       const floor = this._floors.find((f) => f.name === el.dataset.floor);  // none = all windows
       const rules = this._data.covers;
       const ids = this._targets(floor ? floor.ids : Object.keys(rules), el.dataset.move)
-        .filter((id) => (el.dataset.move === 'up' ? spMorning(rules[id]) !== 'manual' && !(spMorning(rules[id]) === 'position' && this._pos(id) >= rules[id].morning_position) : rules[id].evening === 'close' || (rules[id].evening === 'position' && this._pos(id) > rules[id].position)));
+        .filter((id) => spSkip(rules[id]) !== 'partial' || (el.dataset.move === 'up' ? this._pos(id) < (rules[id].morning_position ?? 50) : this._pos(id) > (rules[id].position ?? 20)));
       this._sent(ids, el.dataset.move);
       this._hass.callWS({ type: 'shutter_plan/move', direction: el.dataset.move, ...(floor ? { entities: floor.ids } : {}) }).catch(fail);
     });
@@ -940,7 +942,8 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .lg.again{opacity:.65;font-weight:600}.lg[data-ffold]{cursor:pointer}
 .ff.only.bar{z-index:1}.ff.only.bar .fb{padding:6px 4px 6px 12px}.ff.only{align-self:start;margin:0 calc(var(--g,14px) / 2)}.ff.only .lg{position:static;height:34px;max-width:none;background:none!important;border-radius:20px;padding:0 10px;justify-content:center}
 .pop.ex{width:min(340px,94vw);max-height:88vh;overflow-y:auto;text-align:left;overscroll-behavior:contain}.pop.ex .big{display:flex;justify-content:center}.pop.ex .big .win{width:64px;height:84px}.pop.ex .pc{text-align:center}
-.xt em{display:block;font-style:normal;font-size:11px;color:var(--mut);margin:12px 0 4px}.xt em:first-child{margin-top:14px;font-weight:700;letter-spacing:.2px}
+.xt em{display:block;font-style:normal;font-size:11px;color:var(--mut);margin:12px 0 4px}.xt em:first-child,.xt em.sec{margin-top:14px;font-weight:700;letter-spacing:.2px}.xt em.sec{margin-top:18px;padding-top:14px;border-top:1px solid var(--edge)}
+.chips.c5{gap:3px}.chips.c5 button{font-size:11.5px;padding:8px 1px;line-height:1.15}
 .chips{display:flex;gap:4px}.chips button{flex:1;min-width:0;padding:8px 2px;font-size:12px;border-radius:12px;background:var(--seg)}.chips button.sel{background:#5B9BD5;color:#000;font-weight:600}
 .xface{width:100%;justify-content:space-between;padding:8px 12px;margin-top:6px;border-radius:12px;background:var(--seg);font-size:13px}.xface strong{font-size:18px;font-variant-numeric:tabular-nums;color:var(--ic)}
 .xr{display:flex;align-items:center;gap:10px;margin-top:8px}.xr .swipe{flex:1}.pop .xr .sl{margin:0}.xr output{width:44px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
@@ -1094,7 +1097,9 @@ class ShutterPlanCardEditor extends HTMLElement {
         ${c.evening === 'midnight' ? this._clock(`e|${id}`, c.time || '00:00', 'Schließt um') : ''}
         ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" dir="rtl" style="--p:${c.position ?? 20}%" data-pos="${id}" aria-label="Schließt bis">${this._pv('p', id, c.position ?? 20, 'Schließt bis')}</div>${this._pvPanel('p', id)}` : ''}
         ${this._floorChips(id)}
-        <em>Bei Alle- und Etagentasten auslassen</em>${this._chips(`data-skip="${id}"`, spSkip(c), SP_SKIPS)}
+        <em class="sec">Bei Alle- und Etagentasten</em>${this._chips(`data-skip="${id}"`, spSkip(c), SP_SKIPS).replace('class="chips"', 'class="chips c5"')}
+        ${spSkip(c) === 'partial' && spMorning(c) !== 'position' ? `<em>Hoch bis (wie Teilweise morgens)</em><div class="range"><input type="range" min="0" max="100" value="${c.morning_position ?? 50}" class="pos" dir="rtl" style="--p:${c.morning_position ?? 50}%" data-mpos="${id}" aria-label="Öffnet bis">${this._pv('m', id, c.morning_position ?? 50, 'Öffnet bis')}</div>${this._pvPanel('m', id)}` : ''}
+        ${spSkip(c) === 'partial' && c.evening !== 'position' ? `<em>Runter bis (wie Teilweise abends)</em><div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" dir="rtl" style="--p:${c.position ?? 20}%" data-pos="${id}" aria-label="Schließt bis">${this._pv('p', id, c.position ?? 20, 'Schließt bis')}</div>${this._pvPanel('p', id)}` : ''}
         ${this._switch(`data-fav="${id}"`, hl, 'Favorit (hervorgehoben)')}
         ${hl ? `<div class="sub">${this._switch(`data-keep="${id}"`, spKeep({ ...SP_DEFAULTS, ...this._config }, this._data.covers, id), spKeepLabel({ ...SP_DEFAULTS, ...this._config }))}</div>` : ''}
         <em>Fenstertyp</em><div class="types">${Object.entries(SP_TYPES).map(([k, [label]]) => `<button data-type="${id}" data-v="${k}" class="${spType(this._config, id, name) === k ? 'sel' : ''}">${spWindow(70, k)}<span>${label}</span></button>`).join('')}</div>
@@ -1183,7 +1188,7 @@ class ShutterPlanCardEditor extends HTMLElement {
 
     const kacheln = pick('controls', 'Direkt in der Kachel', [['both', 'Beides'], ['buttons', 'Knöpfe'], ['slider', 'Slider'], ['none', 'Keine']]) +
       `<em>Popup beim Antippen ${info('data-pinfo', this._pinfo)}</em>` +
-      (this._pinfo ? '<p class="help">Tippst du ein Fenster an, erscheinen im Popup die Automation-Einstellungen nur für dieses Fenster: Morgens, Abends, Uhrzeit, Teilweise-Wert und Auslassen bei Alle- und Etagentasten (Nie, Bei Hoch, Bei Runter, Immer). Änderungen gelten sofort. Wer das darf, bestimmt der Schalter Automatik-Schalter unter Zugriff: aus = nur Administratoren, an = alle Benutzer.</p>' : '') +
+      (this._pinfo ? '<p class="help">Tippst du ein Fenster an, erscheinen im Popup die Automation-Einstellungen nur für dieses Fenster: Morgens, Abends, Uhrzeit, Teilweise-Wert und Verhalten bei Alle- und Etagentasten (Normal, Nicht hoch, Nicht runter, Nie, Teilweise – Teilweise fährt wie die Automation nur bis zu den Teilweise-Werten). Änderungen gelten sofort. Wer das darf, bestimmt der Schalter Automatik-Schalter unter Zugriff: aus = nur Administratoren, an = alle Benutzer.</p>' : '') +
       this._switch('data-popupex', c.popup_extras, 'Automation-Extras im Popup einstellbar');
 
     const hervor = `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
@@ -1433,7 +1438,7 @@ h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-tex
 .line{display:flex;align-items:stretch}.grip{background:none;font-size:22px;padding:0 6px;touch-action:none;cursor:grab;color:var(--secondary-text-color)}
 .main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;text-align:left;padding:6px 10px 6px 0}
 .main .win{width:30px;height:39px;flex:none}.main span{flex:1;min-width:0;display:flex;flex-direction:column}small{font-size:11px;color:var(--secondary-text-color)}
-.body{padding:0 12px 12px}em{display:block;font-style:normal;font-size:12px;color:var(--secondary-text-color);margin:10px 0 4px}
+.body{padding:0 12px 12px}em{display:block;font-style:normal;font-size:12px;color:var(--secondary-text-color);margin:10px 0 4px}em.sec{margin-top:16px;padding-top:12px;border-top:1px solid var(--divider-color,#8883);font-weight:600}.chips.c5{gap:3px}.chips.c5 button{font-size:12px;padding:8px 1px;line-height:1.15}
 .chips{display:flex;gap:4px}.chips button{flex:1;padding:8px 2px;font-size:13px}.chips.wrap{flex-wrap:wrap}.chips.wrap button{flex:none;padding:8px 12px}
 .range{display:flex;align-items:center;gap:10px;margin-top:8px}.range input{flex:1;accent-color:#5B9BD5}
 .range input.int{background:linear-gradient(90deg,#5B9BD5 var(--p),#8888884d var(--p))!important}

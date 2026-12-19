@@ -120,7 +120,8 @@ def test_morning_rules():
     monday = MON(7, 15)
     assert logic.timed_open(d, monday) == ["cover.time"]
     assert logic.plan({"cover.time": d["covers"]["cover.time"]}, "timed_open")["open"] == ["cover.time"]
-    assert logic.plan(d["covers"], "up")["open"] == ["cover.old", "cover.time"]
+    # The buttons ignore the morning rules.
+    assert logic.plan(d["covers"], "up")["open"] == ["cover.old", "cover.time", "cover.part", "cover.hand"]
 
 
 def test_presence_rules():
@@ -159,3 +160,16 @@ def test_skip_by_direction():
     assert new["skip_all"] is True
     new = logic.apply_extras(new, {"skip": "down"})
     assert new["skip_all"] is False and new["skip"] == "down"
+
+
+def test_buttons_ignore_automation_and_partial():
+    covers = {
+        "cover.hand": {"open": False, "evening": "manual", "morning": "manual", "skip": "down"},
+        "cover.part": {"open": False, "evening": "manual", "morning": "manual", "skip": "partial",
+                       "morning_position": 60, "position": 30},
+    }
+    up = logic.plan(covers, "up")
+    assert up["open"] == ["cover.hand"] and up["raise"] == {"cover.part": 60}
+    down = logic.plan(covers, "down")
+    assert down["close"] == [] and down["position"] == {"cover.part": 30}
+    assert logic.plan(covers, "morning")["open"] == [] and logic.plan(covers, "evening")["close"] == []

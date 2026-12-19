@@ -101,11 +101,12 @@ def timed_open(data: dict, now: datetime) -> list[str]:
     ]
 
 
-SKIPS = ("none", "up", "down", "all")
+SKIPS = ("none", "up", "down", "all", "partial")
 
 
 def skip_of(cfg: dict) -> str:
-    """Which manual all/floor buttons leave this cover out: none, up, down or all.
+    """How the manual all/floor buttons treat this cover: none (normal), up/down/all (left out)
+    or partial (only to its partial values, like the automation).
 
     Older settings only know the switch skip_all.
     """
@@ -122,17 +123,26 @@ def plan(covers: dict, action: str) -> dict:
     """
     result: dict = {"open": [], "close": [], "position": {}, "raise": {}}
     for entity_id, cfg in covers.items():
-        if action in ("up", "down") and skip_of(cfg) in ("all", action):
+        if action in ("up", "down"):
+            # The buttons only follow their own setting, never the morning/evening rules.
+            skip = skip_of(cfg)
+            if skip in ("all", action):
+                continue
+            if skip == "partial":
+                if action == "up":
+                    result["raise"][entity_id] = int(cfg.get("morning_position", 50))
+                else:
+                    result["position"][entity_id] = int(cfg.get("position", 20))
+            else:
+                result["open" if action == "up" else "close"].append(entity_id)
             continue
         mode = cfg.get("evening", "manual")
-        if action in ("morning", "timed_open", "up"):
+        if action in ("morning", "timed_open"):
             rule = morning_mode(cfg)
             if rule == "position":
                 if action != "timed_open":
                     result["raise"][entity_id] = int(cfg.get("morning_position", 50))
-            elif rule == {"morning": "auto", "timed_open": "time"}.get(action) or (
-                action == "up" and rule != "manual"
-            ):
+            elif rule == {"morning": "auto", "timed_open": "time"}.get(action):
                 result["open"].append(entity_id)
         elif action == "timed":
             if mode == "midnight":

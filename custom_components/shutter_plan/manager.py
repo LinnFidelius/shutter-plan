@@ -99,6 +99,10 @@ class ShutterPlan:
         for entity_id, target in moves["raise"].items():
             state = self.hass.states.get(entity_id)
             current = state.attributes.get("current_position") if state else None
+            if state and not state.attributes.get("supported_features", 0) & 4:
+                # No position support: move fully instead of partly.
+                await self.hass.services.async_call("cover", "open_cover", {"entity_id": entity_id})
+                continue
             # Never drive downwards in the morning.
             if current is not None and current >= target:
                 continue
@@ -110,6 +114,10 @@ class ShutterPlan:
         for entity_id, target in moves["position"].items():
             state = self.hass.states.get(entity_id)
             current = state.attributes.get("current_position") if state else None
+            if state and not state.attributes.get("supported_features", 0) & 4:
+                # No position support: move fully instead of partly.
+                await self.hass.services.async_call("cover", "close_cover", {"entity_id": entity_id})
+                continue
             # Never drive upwards in the evening.
             if current is not None and current <= target:
                 continue
