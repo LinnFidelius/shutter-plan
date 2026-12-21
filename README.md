@@ -1,11 +1,11 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/banner-dark.svg">
-    <img src="assets/logo/banner.svg" alt="Shutter Plan" width="520">
+    <img src="assets/logo/banner.svg" alt="Shutter Card" width="520">
   </picture>
 </p>
 
-# Shutter Plan
+# Shutter Card
 
 Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Regeln je Fenster, ohne Helfer und ohne YAML.
 
@@ -33,7 +33,7 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Karte `custom:shutter-plan-card`; die Automatik ist nach der Einrichtung ausgeschaltet
 
 ## Installation
-HACS, benutzerdefiniertes Repository (Typ Integration), danach unter Geräte & Dienste "Shutter Plan" hinzufügen.
+HACS, benutzerdefiniertes Repository (Typ Integration), danach unter Geräte & Dienste "Shutter Card" hinzufügen.
 
 ## Weitere Karten dieser Reihe
 

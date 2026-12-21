@@ -1,4 +1,4 @@
-/* Shutter Plan card. German UI. */
+/* Shutter Card. German UI. */
 const SP_DAYS = [['mon','Mo'],['tue','Di'],['wed','Mi'],['thu','Do'],['fri','Fr'],['sat','Sa'],['sun','So']];
 const SP_GROUPS = [['week','Mo bis Fr',['mon','tue','wed','thu','fri']],['end','Sa und So',['sat','sun']]];
 const SP_MODES = [['close','auto'],['midnight','zur Uhrzeit'],['position','nur bis %'],['manual','nur manuell']];
@@ -418,7 +418,7 @@ class ShutterPlanCard extends HTMLElement {
 
   async _load() {
     try { this._data = spCache.data = await this._hass.callWS({ type: 'shutter_plan/get' }); this._error = ''; }
-    catch (e) { this._error = e.message || 'Integration "Shutter Plan" nicht eingerichtet'; }
+    catch (e) { this._error = e.message || 'Integration "Shutter Card" nicht eingerichtet'; }
     this._render();
   }
 
@@ -1016,7 +1016,7 @@ class ShutterPlanCardEditor extends HTMLElement {
   }
   async _load() {
     try { this._data = await this._hass.callWS({ type: 'shutter_plan/get' }); this._error = ''; }
-    catch (e) { this._error = e.message || 'Integration "Shutter Plan" nicht eingerichtet'; }
+    catch (e) { this._error = e.message || 'Integration "Shutter Card" nicht eingerichtet'; }
     this._render();
   }
   async _save(changes) {
@@ -1494,4 +1494,4 @@ option{background:var(--card-background-color,#222);color:var(--primary-text-col
 customElements.define('shutter-plan-card', ShutterPlanCard);
 customElements.define('shutter-plan-card-editor', ShutterPlanCardEditor);
 window.customCards = window.customCards || [];
-window.customCards.push({ type: 'shutter-plan-card', name: 'Shutter Plan', description: 'Rollläden mit Zeitplan und Regeln je Fenster' });
+window.customCards.push({ type: 'shutter-plan-card', name: 'Shutter Card', description: 'Rollläden mit Zeitplan und Regeln je Fenster' });

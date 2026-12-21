@@ -1,4 +1,4 @@
-"""Shutter Plan: time and sun based shutter control with per-window rules."""
+"""Shutter Card: time and sun based shutter control with per-window rules."""
 
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 def _manager(hass, connection, msg) -> ShutterPlan | None:
     manager = hass.data.get(DOMAIN)
     if manager is None:
-        connection.send_error(msg["id"], "not_loaded", "Shutter Plan is not loaded")
+        connection.send_error(msg["id"], "not_loaded", "Shutter Card is not loaded")
     return manager
 
 

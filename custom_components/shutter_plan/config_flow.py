@@ -13,4 +13,4 @@ class ShutterPlanFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="single_instance_allowed")
         if user_input is None:
             return self.async_show_form(step_id="user")
-        return self.async_create_entry(title="Shutter Plan", data={})
+        return self.async_create_entry(title="Shutter Card", data={})
