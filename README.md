@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-# Shutter Plan (Rollladen-Zeitplan)
+# Shutter Plan
 
 Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Regeln je Fenster, ohne Helfer und ohne YAML.
 
