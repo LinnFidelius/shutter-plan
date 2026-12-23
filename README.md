@@ -25,6 +25,7 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Popup eines Fensters (einschaltbar): Automation nur für dieses Fenster direkt in der Karte einstellen (morgens, abends, Uhrzeit per Scrollrad, Teilweise per Slider, Scrollrad oder Zahl, Verhalten bei Alle- und Etagentasten); bedienbar wie der Automatik-Schalter (nur Administratoren oder alle Benutzer)
 - Etagen wahlweise fortlaufend in der Reihe, jede Etage mit eigenem Rahmen und Namen; geht eine Etage über mehrere Zeilen, bilden die Teile einen durchgehenden Rahmen (abschaltbar), die letzte Zeile je Etage wahlweise rechtsbündig, die unvollständige Zeile wahlweise oben rechts (zwei Etagen greifen dann wie zwei L ineinander) (Rahmenfarbe wechselnd oder einheitlich; je Etage wählbar, ob sie fortlaufend oder in einer neuen Zeile beginnt); erweiterte Optionen je Etage: Reihenfolge, Fenster je Zeile, Rahmenfarbe
 - Alle- und Etagentasten sowie Etagen-Slider: je Fenster Normal, Nicht hoch, Nicht runter, Nie oder Wie Auto (fährt genau wie für die Automation eingestellt); sonst gelten Morgens und Abends nur für die Automation
+- Tür- oder Fensterkontakt je Fenster (optional): herunter nur, solange der Kontakt geschlossen meldet, für Automatik, Alle-, Etagen- und Einzeltasten sowie Slider; hoch geht immer. Öffnet er sich beim Schließen, wird gestoppt. Ist der Kontakt nicht erreichbar oder seine Batterie schwach, geht es nur noch mit den Tasten des Fensters herunter. Meldungen aufs Handy bei gesperrter Fahrt, Stopp, Ausfall und Batterie unter 20 %
 - Pulsieren beim Fahren folgt der Meldung aus Home Assistant (öffnet, schließt)
 - Automatik-Schalter wahlweise nur für Administratoren oder für alle Benutzer
 - Optionaler Tastenschutz (halten, zweimal tippen, wahlweise eines davon oder beides nacheinander); der Automatik-Schalter hat eine eigene Schutz-Auswahl (Wie oben, Aus oder eine der Stufen); frei wählbare Hervorhebungsfarbe
@@ -43,4 +44,4 @@ HACS, benutzerdefiniertes Repository (Typ Integration), danach unter Geräte & D
 - [Smart-Home-Icons](https://github.com/LinnFidelius/smart-home-icons): Symbole im einheitlichen Stil
 
 ## Hinweis
-Frühe Version. Dieses Projekt wurde mit Claude (KI) erstellt. Rollläden ohne Hinderniserkennung nicht unbeaufsichtigt automatisch schließen; Nutzung auf eigenes Risiko.
+Frühe Version. Dieses Projekt wurde mit Claude (KI) erstellt. Rollläden ohne Hinderniserkennung nicht unbeaufsichtigt automatisch schließen; der Kontakt ist eine Komfortfunktion und keine Sicherheitseinrichtung (Wandtaster laufen an der Prüfung vorbei, ein ausgefallener Funksensor wird erst verzögert erkannt); Nutzung auf eigenes Risiko.

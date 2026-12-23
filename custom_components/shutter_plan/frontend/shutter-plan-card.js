@@ -209,6 +209,26 @@ const spBtn = (c, dir) => {
   if (rule === 'manual') return null;
   return rule === 'position' ? (dir === 'up' ? (c.morning_position ?? 50) : (c.position ?? 20)) : 'full';
 };
+/* Contact guard, same rules as in the integration: '' (free or no contact), 'open' (never lowered)
+   or 'weak' (contact gone or battery low: only the own button lowers the cover). */
+const spGuard = (hass, c) => {
+  if (!c?.contact) return '';
+  const s = hass.states[c.contact]?.state;
+  if (s === 'on') return 'open';
+  if (s !== 'off') return 'weak';
+  const dev = hass.entities?.[c.contact]?.device_id;
+  if (!dev) return '';
+  const bat = Object.values(hass.entities).filter((e) => e.device_id === dev && hass.states[e.entity_id]?.attributes.device_class === 'battery').map((e) => e.entity_id);
+  const flag = bat.filter((id) => id.startsWith('binary_sensor.') && ['on', 'off'].includes(hass.states[id].state)).pop();
+  if (flag) return hass.states[flag].state === 'on' ? 'weak' : '';
+  return bat.some((id) => id.startsWith('sensor.') && parseFloat(hass.states[id].state) <= 10) ? 'weak' : '';
+};
+/* Short and long text for a guard state. */
+const spGuardText = (hass, c, g) => {
+  const kind = hass.states[c.contact]?.attributes.device_class, what = kind === 'door' ? 'Tür' : kind === 'window' ? 'Fenster' : 'Kontakt';
+  if (g === 'open') return [`${what} offen`, `${what} offen: Runter ist gesperrt.`];
+  return [`${what}kontakt prüfen`.replace('Kontaktkontakt', 'Kontakt'), 'Kontakt nicht erreichbar oder Batterie schwach: Runter nur mit den Tasten dieses Fensters.'];
+};
 /* Favorite stays visible while folded; older settings decided this card-wide (fav_on_closed, highlight_always). */
 const spKeep = (cfg, covers, id) => {
   if (Array.isArray(cfg.fav_hidden)) return !cfg.fav_hidden.includes(id);
@@ -339,6 +359,7 @@ const spIcon = (t, size = 18) => {
     stop: '<rect x="7" y="7" width="10" height="10" rx="2.5" fill="currentColor"/>',
     moon: '<path d="M10 3a9 9 0 1 0 11 12A8 8 0 0 1 10 3z" fill="currentColor"/>',
     star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
+    lock: '<path d="M7.5 11V8a4.5 4.5 0 0 1 9 0v3" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="4.5" y="10.5" width="15" height="11" rx="2.5" fill="currentColor"/>',
     hand: '<path d="M7 13V7a1.5 1.5 0 013 0V4a1.5 1.5 0 013 0v1a1.5 1.5 0 013 0v2a1.5 1.5 0 013 0v8a7 7 0 01-7 7c-3 0-5-2-8-7 1-2 2-1 3 0z" fill="currentColor"/>',
   }[t];
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24">${body}</svg>`;
@@ -423,7 +444,7 @@ class ShutterPlanCard extends HTMLElement {
   }
 
   _signature() {
-    return JSON.stringify([this._hass.themes?.darkMode, [...(this._pending?.keys() || [])], Object.keys(this._data?.covers || {}).map((id) => [this._hass.states[id]?.state, this._hass.states[id]?.attributes.current_position, this._hass.states[id]?.last_updated])]);
+    return JSON.stringify([this._hass.themes?.darkMode, [...(this._pending?.keys() || [])], Object.keys(this._data?.covers || {}).map((id) => [this._hass.states[id]?.state, this._hass.states[id]?.attributes.current_position, this._hass.states[id]?.last_updated, spGuard(this._hass, this._data.covers[id])])]);
   }
   _pos(id) {
     const s = this._hass.states[id];
@@ -456,17 +477,29 @@ class ShutterPlanCard extends HTMLElement {
   /* Covers a button really moves: partial targets only towards their value, like the automation. */
   _targets(ids, dir) {
     return ids.filter((id) => {
+      if (dir === 'down' && spGuard(this._hass, this._data.covers[id])) return false;
       const t = spBtn(this._data.covers[id], dir);
       return t === 'full' || (typeof t === 'number' && (dir === 'up' ? this._pos(id) < t : this._pos(id) > t));
     });
+  }
+
+  /* Covers with a contact: the integration checks it before anything moves. */
+  async _drive(id, position, single) {
+    const g = spGuard(this._hass, this._data.covers[id]), cur = this._pos(id), dir = position > cur ? 'up' : 'down';
+    if (position !== cur && (dir === 'up' || !g || (g === 'weak' && single))) this._sent([id], dir); else this._render();
+    try {
+      const r = await this._hass.callWS({ type: 'shutter_plan/drive', entities: [id], position, single });
+      if (r?.blocked?.length && this._pending?.delete(id)) this._render();
+    } catch (e) { this._error = e.message || e.code; this._render(); }
   }
 
   _controls(id, kind) {
     const s = this._hass.states[id];
     const off = !s || s.state === 'unavailable' ? 'disabled' : '';
     if (kind === 'none') return '';
+    const shut = spGuard(this._hass, this._data.covers[id]) === 'open';
     const buttons = `<div class="seg">${[['open_cover','up','hoch'], ['stop_cover','stop','stopp'], ['close_cover','down','runter']].map(([svc, icon, label]) =>
-      `<button data-svc="${svc}" data-id="${id}" aria-label="${label}" ${off}>${spIcon(icon, icon === 'stop' ? 16 : 18)}</button>`).join('')}</div>`;
+      `<button data-svc="${svc}" data-id="${id}" aria-label="${label}${shut && icon === 'down' ? ' (gesperrt)' : ''}" ${shut && icon === 'down' ? 'class="lock"' : ''} ${off}>${spIcon(icon, icon === 'stop' ? 16 : 18)}</button>`).join('')}</div>`;
     const canSet = (s?.attributes.supported_features ?? 0) & 4;
     const slider = canSet ? `<input class="sl" dir="rtl" type="range" min="0" max="100" value="${this._pos(id)}" style="--p:${this._pos(id)}%" data-slide="${id}" aria-label="Position" ${off}>` : '';
     return (kind !== 'buttons' ? slider : '') + (kind !== 'slider' ? buttons : '');
@@ -483,7 +516,9 @@ class ShutterPlanCard extends HTMLElement {
       : c.evening === 'position' ? `<mark class="p">${c.position} %</mark>`
       : c.evening === 'manual' ? `<mark class="h" title="nur manuell">${spIcon('hand', 12)}</mark>` : '';
     const move = this._moving(id);
-    const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>` : text;
+    const g = spGuard(this._hass, c), gt = g ? spGuardText(this._hass, c, g) : null;
+    const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>`
+      : g ? `<b class="gw" title="${spEsc(`${text}, ${gt[1]}`)}">${spIcon('lock', 10)}${text}</b>` : text;
     const fav = !!c.favorite;
     const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
     return `<div class="tile ${k > 4 ? 'tight' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}${mark}
@@ -499,13 +534,14 @@ class ShutterPlanCard extends HTMLElement {
     const text = off ? 'n. erreichbar' : pct != null ? `${pct} %` : s.state === 'closed' ? 'zu' : 'offen';
     /* State always readable: the number stays in narrow rows too (short form). Where a slider would be but
        has no room, a stripe like the slider without knob shows the position below the number. */
+    const g = spGuard(this._hass, c) ? ' gw' : '';
     const canSet = (s?.attributes.supported_features ?? 0) & 4;
     const gauge = kind === 'both' && canSet && !off ? `<i class="gg" style="--p:${this._pos(id)}%" aria-hidden="true"></i>` : '';
     const status = (move ? `<b class="go">${move === 'up' ? '&#9650;' : move === 'down' ? '&#9660;' : '&#8230;'}</b>`
-      : `<span class="lt">${text}</span><span class="sh">${off ? '&ndash;' : text}</span>`) + gauge;
+      : `<span class="lt${g}">${text}</span><span class="sh${g}">${off ? '&ndash;' : text}</span>`) + gauge;
     const fav = !!c.favorite;
     const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
-    return `<div class="fr ${kind === 'both' ? 'b' : kind === 'slider' ? 's' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}<button class="fn" data-pic="${id}" title="${spEsc(name)}">${spEsc(spShort(name))}</button><span class="st" title="${spEsc(text)}">${status}</span>${this._controls(id, kind)}</div>`;
+    return `<div class="fr ${kind === 'both' ? 'b' : kind === 'slider' ? 's' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}<button class="fn" data-pic="${id}" title="${spEsc(name)}">${spEsc(spShort(name))}</button><span class="st" title="${spEsc(g ? `${text}, ${spGuardText(this._hass, c, spGuard(this._hass, c))[1]}` : text)}">${status}</span>${this._controls(id, kind)}</div>`;
   }
   /* Flat rows only for one or two windows per line; from three on the tiles stay as before. */
   _frs(ids, k = this._cols()) { return `<div class="frs" style="--n:${k}">${ids.map((id) => this._flat(id)).join('')}</div>`; }
@@ -672,7 +708,7 @@ class ShutterPlanCard extends HTMLElement {
       const id = this._popup;
       const ex = !!cfg.popup_extras;
       popup = `<div class="veil" data-close><div class="pop${ex ? ' ex' : ''}"><div class="ph"><b>${spEsc(spName(this._hass, id))}</b><button class="x" data-x aria-label="schließen">&times;</button></div>
-        <div class="big">${spWindow(this._pos(id), spType(cfg, id, spName(this._hass, id)))}</div><div class="pc">${this._pos(id)} %</div>${this._controls(id, 'both')}${ex ? this._extras(id) : ''}</div>${this._xw ? this._wheelPanel() : ''}</div>`;
+        <div class="big">${spWindow(this._pos(id), spType(cfg, id, spName(this._hass, id)))}</div><div class="pc">${this._pos(id)} %</div>${d.covers[id].contact ? `<div class="gl">${spGuard(this._hass, d.covers[id]) ? `<b class="gw">${spIcon('lock', 12)}<span>${spGuardText(this._hass, d.covers[id], spGuard(this._hass, d.covers[id]))[1]}</span></b>` : ''}</div>` : ''}${this._controls(id, 'both')}${ex ? this._extras(id) : ''}</div>${this._xw ? this._wheelPanel() : ''}</div>`;
     }
     root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)};--hla:${Math.round(0.44 * str)}%;--hlb:${Math.round(0.1 * str)}%;--hlc:${Math.min(100, Math.round(1.5 * str))}%">
       ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}</ha-card>${popup ? `<div class="${dark ? 'dk' : 'lt'}">${popup}</div>` : ''}`;
@@ -845,17 +881,23 @@ class ShutterPlanCard extends HTMLElement {
         if (t === null) return;
         const goal = t === 'full' ? pos : dir === 'up' ? Math.min(pos, t) : Math.max(pos, t);
         if (goal === cur || (dir === 'up' ? goal < cur : goal > cur)) return;
+        if (this._data.covers[id].contact) { this._drive(id, goal, false); return; }
         goals.set(goal, [...(goals.get(goal) || []), id]);
         this._sent([id], dir);
       });
       goals.forEach((ids, goal) => this._hass.callService('cover', 'set_cover_position', { entity_id: ids, position: goal }));
     });
     all('[data-svc]', 'click', (el) => {
+      if (el.dataset.svc === 'close_cover' && this._data.covers[el.dataset.id]?.contact) { this._drive(el.dataset.id, 0, true); return; }
       this._hass.callService('cover', el.dataset.svc, { entity_id: el.dataset.id });
       this._sent([el.dataset.id], { open_cover: 'up', close_cover: 'down', stop_cover: 'stop' }[el.dataset.svc]);
     });
     all('[data-slide]', 'input', (el) => { this._dragging = true; el.style.setProperty('--p', `${el.value}%`); });
-    all('[data-slide]', 'change', (el) => { this._dragging = false; this._hass.callService('cover', 'set_cover_position', { entity_id: el.dataset.slide, position: Number(el.value) }); });
+    all('[data-slide]', 'change', (el) => {
+      this._dragging = false;
+      if (this._data.covers[el.dataset.slide]?.contact) { this._drive(el.dataset.slide, Number(el.value), true); return; }
+      this._hass.callService('cover', 'set_cover_position', { entity_id: el.dataset.slide, position: Number(el.value) });
+    });
     all('[data-pic]', 'click', (el) => {
       this._popup = el.dataset.pic; this._render();
     });
@@ -953,6 +995,7 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .big .win{width:84px;height:109px}.pop .sl{height:22px;border-radius:11px;margin-top:10px}.pop .sl::-webkit-slider-thumb{height:26px;width:16px}.pop .seg{margin-top:10px}.pop .seg button{height:40px}
 .go{color:#5B9BD5;font-weight:700}button:active:not(:disabled){transform:scale(.94);filter:brightness(1.25)}
 .tile.mv{animation:sp-pulse 1.2s ease-in-out infinite}@keyframes sp-pulse{0%,100%{box-shadow:0 0 0 1px #5B9BD566}50%{box-shadow:0 0 0 3px #5B9BD5}}
+.dk{--warn:#EF8D4B}.lt{--warn:#A8501A}.gw{color:var(--warn);font-weight:700}.pc .gw,.gl .gw{display:inline-flex;align-items:center;justify-content:center;gap:3px}.tile .pc{height:12px;line-height:12px}.pc .gw{height:12px;line-height:12px;vertical-align:top}.gl{min-height:45px;margin-top:4px;font-size:11px;line-height:1.35;text-align:center}.gl svg{flex:none}.seg button.lock{opacity:.3}
 .empty,.err{font-size:13px;color:var(--mut)}.err{color:var(--error-color,#c00)}
 .flow{position:relative;display:grid;grid-template-columns:repeat(60,minmax(0,1fr));column-gap:0;row-gap:28px;margin:24px calc(var(--g,14px) / -2) 0}
 .flow .tile{width:auto;z-index:1;margin:0 calc(var(--g,14px) / 2)}
@@ -999,8 +1042,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       this._loadPicker();
       this._load();
     } else {
-      const picker = this.shadowRoot.querySelector('ha-selector');
-      if (picker) picker.hass = hass;
+      this.shadowRoot.querySelectorAll('ha-selector').forEach((picker) => { picker.hass = hass; });
     }
   }
 
@@ -1120,11 +1162,22 @@ class ShutterPlanCardEditor extends HTMLElement {
         ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" dir="rtl" style="--p:${c.position ?? 20}%" data-pos="${id}" aria-label="Schließt bis">${this._pv('p', id, c.position ?? 20, 'Schließt bis')}</div>${this._pvPanel('p', id)}` : ''}
         ${this._floorChips(id)}
         <em class="sec">Bei Alle- und Etagentasten</em>${this._chips(`data-skip="${id}"`, spSkip(c), SP_SKIPS).replace('class="chips"', 'class="chips c5"')}
+        ${this._contact(id, c)}
         ${this._switch(`data-fav="${id}"`, hl, 'Favorit (hervorgehoben)')}
         ${hl ? `<div class="sub">${this._switch(`data-keep="${id}"`, spKeep({ ...SP_DEFAULTS, ...this._config }, this._data.covers, id), spKeepLabel({ ...SP_DEFAULTS, ...this._config }))}</div>` : ''}
         <em>Fenstertyp</em><div class="types">${Object.entries(SP_TYPES).map(([k, [label]]) => `<button data-type="${id}" data-v="${k}" class="${spType(this._config, id, name) === k ? 'sel' : ''}">${spWindow(70, k)}<span>${label}</span></button>`).join('')}</div>
         <div class="acts"><button data-step="-1" data-id="${id}">Nach vorne</button><button data-step="1" data-id="${id}">Nach hinten</button>
         <button data-copy="${id}">Regel für ganze Etage</button><button class="del" data-remove="${id}">Entfernen</button></div></div>` : ''}</div>`;
+  }
+
+  /* Contact that blocks lowering, and who gets the messages (shared by all windows with a contact). */
+  _contact(id, c) {
+    const phones = Object.keys(this._hass.services?.notify || {}).filter((n) => n.startsWith('mobile_app_')).sort(), on = this._data.notify || [];
+    const label = (n) => spEsc(n.replace('mobile_app_', '').replace(/_/g, ' '));
+    return `<em class="sec">Runter sperren, wenn offen <button class="info" data-cinfo aria-label="Erklärung" aria-expanded="${!!this._cinfo}">i</button></em>
+      ${this._cinfo ? '<p class="help">Mit einem Tür- oder Fensterkontakt fährt dieses Fenster nur herunter, solange der Kontakt geschlossen meldet. Hoch geht immer. Öffnet sich der Kontakt beim Schließen, stoppt der Rollladen.<br><b>Kontakt nicht erreichbar oder Batterie schwach:</b> Herunter geht nur noch mit den Tasten und dem Slider dieses Fensters, nicht mit Automatik, Alle- und Etagentasten.<br><b>Wandtaster und andere Apps</b> laufen an der Prüfung vorbei; dort wird bei offenem Kontakt sofort gestoppt.<br><b>Meldungen</b> gelten für alle Fenster mit Kontakt. Ohne Auswahl erscheinen sie in Home Assistant.</p>' : ''}
+      ${customElements.get('ha-selector') ? `<div data-contact="${id}"></div>` : `<input type="text" data-contacttext="${id}" placeholder="binary_sensor. …" value="${spEsc(c.contact || '')}">`}
+      ${c.contact && phones.length ? `<em>Meldungen an</em>${phones.map((n) => this._switch(`data-notify="${n}"`, on.includes(n), label(n))).join('')}` : ''}`;
   }
 
   /* Search all cover entities, including groups and ones that were not detected. */
@@ -1322,7 +1375,13 @@ class ShutterPlanCardEditor extends HTMLElement {
     });
     q('[data-copy]', 'click', (el) => {
       const c = covers(), rule = c[el.dataset.copy];
-      this._floorsUsed().find((f) => f.ids.includes(el.dataset.copy)).ids.forEach((id) => { c[id] = { ...rule }; });
+      this._floorsUsed().find((f) => f.ids.includes(el.dataset.copy)).ids.forEach((id) => {
+        /* The contact belongs to one window and is never copied. */
+        const { contact } = c[id];
+        c[id] = { ...rule };
+        delete c[id].contact;
+        if (contact) c[id].contact = contact;
+      });
       this._save({ covers: c });
     });
     q('[data-add]', 'click', (el) => add(el.dataset.add));
@@ -1335,6 +1394,19 @@ class ShutterPlanCardEditor extends HTMLElement {
       picker.addEventListener('value-changed', (e) => { e.stopPropagation(); if (e.detail.value) add(e.detail.value); });
       slot.append(picker);
     }
+    const setContact = (id, value) => { const c = covers(); if (value) c[id].contact = value; else delete c[id].contact; this._save({ covers: c }); };
+    this.shadowRoot.querySelectorAll('[data-contact]').forEach((box) => {
+      const id = box.dataset.contact, picker = document.createElement('ha-selector');
+      picker.hass = this._hass;
+      picker.selector = { entity: { filter: { domain: 'binary_sensor', device_class: ['door', 'window', 'opening', 'garage_door'] } } };
+      picker.value = d.covers[id].contact || '';
+      picker.required = false;
+      picker.addEventListener('value-changed', (e) => { e.stopPropagation(); if ((e.detail.value || '') !== (d.covers[id].contact || '')) setContact(id, e.detail.value); });
+      box.append(picker);
+    });
+    q('[data-contacttext]', 'change', (el) => setContact(el.dataset.contacttext, el.value.trim()));
+    q('[data-cinfo]', 'click', () => { this._cinfo = !this._cinfo; this._render(); });
+    q('[data-notify]', 'change', (el) => { const on = d.notify || []; this._save({ notify: el.checked ? [...on, el.dataset.notify] : on.filter((n) => n !== el.dataset.notify) }); });
     q('[data-adding]', 'click', () => { this._adding = !this._adding; this._query = ''; this._render(); });
     q('[data-search]', 'input', (el) => { this._query = el.value; this._filter(); });
     this._filter();

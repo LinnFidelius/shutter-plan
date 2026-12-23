@@ -17,6 +17,8 @@ def default_data() -> dict:
         "morning": {d: ["06:00", "08:00"] for d in DAYS},
         "evening": {d: ["17:00", "22:00"] for d in DAYS},
         "covers": {},
+        "notify": [],
+        "warned": {},
         "done": {"morning": None, "evening": None},
     }
 
@@ -175,3 +177,35 @@ def apply_extras(cfg: dict, changes: dict) -> dict:
     if "morning" in changes:
         new["open"] = changes["morning"] != "manual"
     return new
+
+
+BATTERY_WARN = 20
+BATTERY_LOW = 10
+
+
+def battery_low(level: float | None, low: bool | None) -> bool:
+    """The device's own signal counts; without one a very low level does."""
+    if low is not None:
+        return low
+    return level is not None and level <= BATTERY_LOW
+
+
+def guard_state(contact: str | None, low: bool) -> str:
+    """'open' (never lower), 'weak' (contact not reliable) or 'free'."""
+    if contact == "on":
+        return "open"
+    return "free" if contact == "off" and not low else "weak"
+
+
+def may_lower(state: str, single: bool) -> bool:
+    """A cover with an unreliable contact only follows its own button."""
+    return state == "free" or (state == "weak" and single)
+
+
+def contact_problem(contact: str | None, level: float | None, low: bool) -> str | None:
+    """'offline', 'low', 'battery' (below the warning level) or None."""
+    if contact not in ("on", "off"):
+        return "offline"
+    if low:
+        return "low"
+    return "battery" if level is not None and level < BATTERY_WARN else None

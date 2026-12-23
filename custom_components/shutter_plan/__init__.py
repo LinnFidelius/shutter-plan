@@ -44,6 +44,7 @@ COVER = vol.Schema(
         vol.Optional("morning_time", default="07:00"): CLOCK,
         vol.Optional("morning_position", default=50): vol.All(int, vol.Range(0, 100)),
         vol.Optional("time", default="00:00"): CLOCK,
+        vol.Optional("contact"): cv.entity_domain("binary_sensor"),
     }
 )
 
@@ -72,7 +73,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             [StaticPathConfig(CARD_URL, str(path), False)]
         )
         add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
-        for command in (ws_get, ws_save, ws_move, ws_favorite, ws_auto, ws_cover):
+        for command in (ws_get, ws_save, ws_move, ws_favorite, ws_auto, ws_cover, ws_drive):
             websocket_api.async_register_command(hass, command)
     hass.data[DOMAIN] = manager
     return True
@@ -108,6 +109,7 @@ async def ws_get(hass, connection, msg):
         vol.Optional("when"): {vol.In(("morning", "evening")): vol.In(RULES)},
         vol.Optional("morning"): WEEK,
         vol.Optional("evening"): WEEK,
+        vol.Optional("notify"): [cv.slug],
         vol.Optional("covers"): {cv.entity_domain("cover"): COVER},
     }
 )
@@ -133,6 +135,22 @@ async def ws_move(hass, connection, msg):
     if manager := _manager(hass, connection, msg):
         await manager.async_move(msg["direction"], msg.get("entities"))
         connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/drive",
+        vol.Required("entities"): [cv.entity_domain("cover")],
+        vol.Required("position"): vol.All(int, vol.Range(0, 100)),
+        vol.Optional("single", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_drive(hass, connection, msg):
+    """Move covers with a contact; lowering only while the contact allows it."""
+    if manager := _manager(hass, connection, msg):
+        blocked = await manager.async_drive(msg["entities"], msg["position"], msg["single"])
+        connection.send_result(msg["id"], {"blocked": blocked})
 
 
 @websocket_api.websocket_command(

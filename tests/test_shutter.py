@@ -66,7 +66,7 @@ async def test_integration(hass, hass_ws_client, freezer):
     freezer.move_to("2026-12-07 20:00:00+01:00")
     close = async_mock_service(hass, "cover", "close_cover")
     pos = async_mock_service(hass, "cover", "set_cover_position")
-    hass.states.async_set("cover.bed", "open", {"current_position": 100})
+    hass.states.async_set("cover.bed", "open", {"current_position": 100, "supported_features": 15})
     hass.states.async_set("person.a", "home")
     hass.states.async_set("sun.sun", "above_horizon")
     hass.states.async_set("sun.sun", "below_horizon")
@@ -91,7 +91,7 @@ async def test_integration(hass, hass_ws_client, freezer):
     assert len(close) == 1  # only once per day
     await client.send_json({"id": 3, "type": "shutter_plan/move", "direction": "down", "entities": ["cover.deko", "cover.normal", "cover.other"]})
     assert (await client.receive_json())["success"]
-    assert close[-1].data["entity_id"] == ["cover.normal"]
+    assert sorted(close[-1].data["entity_id"]) == ["cover.deko", "cover.normal"]
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

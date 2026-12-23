@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 
 from . import logic
 from .const import STORAGE_KEY, STORAGE_VERSION
+from .guard import Guard
 
 
 class ShutterPlan:
@@ -21,6 +22,7 @@ class ShutterPlan:
         self.hass = hass
         self.store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.data = logic.default_data()
+        self.guard = Guard(hass, self)
         self._unsub: list = []
 
     async def async_start(self) -> None:
@@ -29,14 +31,21 @@ class ShutterPlan:
             async_track_time_change(self.hass, self._tick, second=0),
             async_track_state_change_event(self.hass, ["sun.sun"], self._sun),
         ]
+        self.guard.async_start()
 
     @callback
     def async_stop(self) -> None:
         while self._unsub:
             self._unsub.pop()()
+        self.guard.async_stop()
 
     async def async_save(self, changes: dict) -> None:
         self.data.update(changes)
+        await self.async_store()
+        if "covers" in changes:
+            self.guard.async_start()
+
+    async def async_store(self) -> None:
         await self.store.async_save(self.data)
 
     async def _tick(self, now) -> None:
@@ -91,6 +100,13 @@ class ShutterPlan:
         if only is not None:
             covers = {k: v for k, v in covers.items() if k in only}
         moves = logic.plan(covers, action)
+        # Covers with a contact are only lowered while it is closed.
+        moves["close"] = await self.guard.async_allow(moves["close"])
+        lower = [k for k, v in moves["position"].items() if self.guard.lowers(k, v)]
+        allowed = await self.guard.async_allow(lower)
+        moves["position"] = {
+            k: v for k, v in moves["position"].items() if k not in lower or k in allowed
+        }
         for service, key in (("open_cover", "open"), ("close_cover", "close")):
             if moves[key]:
                 await self.hass.services.async_call(
@@ -105,6 +121,9 @@ class ShutterPlan:
                 continue
             # Never drive downwards in the morning.
             if current is not None and current >= target:
+                continue
+            # Position not reliable: only with the contact closed.
+            if self.guard.lowers(entity_id, target) and not await self.guard.async_allow([entity_id]):
                 continue
             await self.hass.services.async_call(
                 "cover",
@@ -126,3 +145,21 @@ class ShutterPlan:
                 "set_cover_position",
                 {"entity_id": entity_id, "position": target},
             )
+
+    async def async_drive(self, entities: list[str], position: int, single: bool) -> list[str]:
+        """Move covers to a position on request of the card; returns the ones left out."""
+        down = [e for e in entities if self.guard.lowers(e, position)]
+        allowed = await self.guard.async_allow(down, single)
+        blocked = [e for e in down if e not in allowed]
+        for entity_id in entities:
+            if entity_id in blocked:
+                continue
+            state = self.hass.states.get(entity_id)
+            if position in (0, 100) or not state or not state.attributes.get("supported_features", 0) & 4:
+                service = "open_cover" if position >= 50 else "close_cover"
+                await self.hass.services.async_call("cover", service, {"entity_id": entity_id})
+            else:
+                await self.hass.services.async_call(
+                    "cover", "set_cover_position", {"entity_id": entity_id, "position": position}
+                )
+        return blocked
