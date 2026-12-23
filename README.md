@@ -25,12 +25,13 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Popup eines Fensters (einschaltbar): Automation nur für dieses Fenster direkt in der Karte einstellen (morgens, abends, Uhrzeit per Scrollrad, Teilweise per Slider, Scrollrad oder Zahl, Verhalten bei Alle- und Etagentasten); bedienbar wie der Automatik-Schalter (nur Administratoren oder alle Benutzer)
 - Etagen wahlweise fortlaufend in der Reihe, jede Etage mit eigenem Rahmen und Namen; geht eine Etage über mehrere Zeilen, bilden die Teile einen durchgehenden Rahmen (abschaltbar), die letzte Zeile je Etage wahlweise rechtsbündig, die unvollständige Zeile wahlweise oben rechts (zwei Etagen greifen dann wie zwei L ineinander) (Rahmenfarbe wechselnd oder einheitlich; je Etage wählbar, ob sie fortlaufend oder in einer neuen Zeile beginnt); erweiterte Optionen je Etage: Reihenfolge, Fenster je Zeile, Rahmenfarbe
 - Alle- und Etagentasten sowie Etagen-Slider: je Fenster Normal, Nicht hoch, Nicht runter, Nie oder Wie Auto (fährt genau wie für die Automation eingestellt); sonst gelten Morgens und Abends nur für die Automation
-- Fliegengitter-Modus je Fenster (optional, mit Tür- oder Fensterkontakt): herunter nur, solange der Kontakt geschlossen meldet, für Automatik, Alle-, Etagen- und Einzeltasten sowie Slider; hoch geht immer. Öffnet er sich beim Schließen, wird gestoppt. Ist der Kontakt nicht erreichbar oder seine Batterie schwach, geht es nur noch mit den Tasten des Fensters herunter. Meldungen aufs Handy bei gesperrter Fahrt, Stopp, Ausfall und Batterie unter 20 %
+- Tür- oder Fensterkontakt je Fenster (optional): Stellung (zu, offen, gekippt) am Fenster und im Popup
+- Fliegengitter-Modus je Fenster (optional, braucht einen Kontakt): herunter nur, solange der Kontakt geschlossen meldet, für Automatik, Alle-, Etagen- und Einzeltasten sowie Slider; hoch geht immer. Öffnet er sich beim Schließen, wird gestoppt. Ist der Kontakt nicht erreichbar oder seine Batterie schwach, geht es nur noch mit den Tasten des Fensters herunter. Meldungen aufs Handy bei gesperrter Fahrt, Stopp, Ausfall und Batterie unter 20 %
 - Pulsieren beim Fahren folgt der Meldung aus Home Assistant (öffnet, schließt)
 - Automatik-Schalter wahlweise nur für Administratoren oder für alle Benutzer
 - Optionaler Tastenschutz (halten, zweimal tippen, wahlweise eines davon oder beides nacheinander); der Automatik-Schalter hat eine eigene Schutz-Auswahl (Wie oben, Aus oder eine der Stufen); frei wählbare Hervorhebungsfarbe
 - Beliebige cover-Entitäten per Suche hinzufügen
-- Alle Einstellungen im Karteneditor; nicht erkannte Fenster manuell hinzufügbar
+- Alle Einstellungen im Karteneditor, übernommen erst mit "Speichern"; nicht erkannte Fenster manuell hinzufügbar
 - Karte `custom:shutter-plan-card`; die Automatik ist nach der Einrichtung ausgeschaltet
 
 ## Installation

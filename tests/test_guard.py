@@ -191,3 +191,13 @@ async def test_already_closed_is_silent_and_removal_frees(hass, env):
 
 def test_low_level_without_own_signal():
     assert logic.battery_low(9, None) and not logic.battery_low(9, False) and not logic.battery_low(None, None)
+
+
+async def test_contact_without_lock_only_shows(hass, env):
+    await env.ws("save", covers={DOOR: {**RULE, "contact": CONTACT, "lock": False}, FREE: RULE})
+    hass.states.async_set(CONTACT, "on")
+    await env.ws("move", direction="down")
+    assert env.closed() == [DOOR, FREE]
+    hass.states.async_set(DOOR, "closing", {"current_position": 50})
+    await hass.async_block_till_done()
+    assert not env.stop and not env.msg

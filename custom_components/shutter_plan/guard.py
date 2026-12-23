@@ -32,11 +32,12 @@ class Guard:
     # Set up -----------------------------------------------------------------
 
     def contacts(self) -> dict[str, str]:
-        """Cover -> contact, only covers that have one."""
+        """Cover -> contact, only covers whose contact locks."""
         return {
             cover: cfg["contact"]
             for cover, cfg in self.manager.data["covers"].items()
-            if cfg.get("contact")
+            # Without "lock" (0.21) a contact always locks; false only shows its state.
+            if cfg.get("contact") and cfg.get("lock", True)
         }
 
     @callback

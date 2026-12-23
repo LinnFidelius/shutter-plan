@@ -188,6 +188,25 @@ const spCalm = (host, root) => {
 };
 /* Last known settings, so a rebuilt card or preview is never empty for a moment. */
 const spCache = { data: null };
+/* Rules changed in the editor wait here until Home Assistant saves the card. The card config carries only
+   the token; the card on the dashboard that receives this token writes the rules to the integration.
+   Cancelling the dialog never brings the token to the dashboard, so nothing is saved. */
+let spDraft = null;
+const spInDialog = (el) => { for (let n = el; n; n = n.parentNode || n.host) if (/dialog/i.test(n.localName || '')) return true; return false; };
+const spClone = (v) => JSON.parse(JSON.stringify(v));
+/* Only what the editor changed, on top of the current settings (someone else may have changed others meanwhile). */
+const spMerge = (base, draft, now) => {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), out = {};
+  ['enabled', 'auto_everyone', 'persons', 'notify', 'when', 'morning', 'evening'].forEach((k) => { if (draft[k] !== undefined && !same(base[k], draft[k])) out[k] = draft[k]; });
+  if (!same(base.covers, draft.covers)) {
+    out.covers = { ...now.covers };
+    Object.keys({ ...base.covers, ...draft.covers }).forEach((id) => {
+      if (same(base.covers[id], draft.covers[id])) return;
+      if (draft.covers[id]) out.covers[id] = draft.covers[id]; else delete out.covers[id];
+    });
+  }
+  return out;
+};
 const SP_COLORS_MORE = ['#F2F2F2', '#D9D9D9', '#BFBFBF', '#A6A6A6', '#808080', '#FFFFFF', '#FFF3B0', '#FFD54F', '#FFB300', '#FF8A65', '#E57373', '#81C784', '#4DD0E1', '#9575CD'];
 /* Floors hidden in the top area; old configs listed the shown ones instead. */
 const spHidden = (cfg, names) => cfg.floors_off ?? (cfg.floors?.length ? names.filter((n) => !cfg.floors.includes(n)) : []);
@@ -211,8 +230,19 @@ const spBtn = (c, dir) => {
 };
 /* Contact guard, same rules as in the integration: '' (free or no contact), 'open' (never lowered)
    or 'weak' (contact gone or battery low: only the own button lowers the cover). */
+const spLocks = (c) => !!c?.contact && c.lock !== false;
+/* Position of a contact: [state, short word, long text]. A window contact may also report tilted. */
+const spContact = (hass, c) => {
+  if (!c?.contact) return null;
+  const s = hass.states[c.contact], kind = s?.attributes.device_class, what = kind === 'door' ? 'Tür' : kind === 'window' ? 'Fenster' : 'Kontakt';
+  if (!s || !['on', 'off'].includes(s.state)) return ['none', '?', 'Kontakt fehlt'];
+  if (s.state === 'off') return ['shut', 'zu', `${what} zu`];
+  const dev = hass.entities?.[c.contact]?.device_id;
+  const tilt = dev && Object.values(hass.entities).some((e) => e.device_id === dev && hass.states[e.entity_id]?.state === 'tilted');
+  return tilt ? ['tilt', 'gekippt', `${what} gekippt`] : ['open', 'offen', `${what} offen`];
+};
 const spGuard = (hass, c) => {
-  if (!c?.contact) return '';
+  if (!spLocks(c)) return '';
   const s = hass.states[c.contact]?.state;
   if (s === 'on') return 'open';
   if (s !== 'off') return 'weak';
@@ -226,7 +256,7 @@ const spGuard = (hass, c) => {
 /* Short and long text for a guard state. */
 const spGuardText = (hass, c, g) => {
   const kind = hass.states[c.contact]?.attributes.device_class, what = kind === 'door' ? 'Tür' : kind === 'window' ? 'Fenster' : 'Kontakt';
-  if (g === 'open') return [`${what} offen`, `${what} offen: Runter ist gesperrt.`];
+  if (g === 'open') return [`${what} offen`, 'Runter ist gesperrt.'];
   return [`${what}kontakt prüfen`.replace('Kontaktkontakt', 'Kontakt'), 'Kontakt nicht erreichbar oder Batterie schwach: Runter nur mit den Tasten dieses Fensters.'];
 };
 /* Favorite stays visible while folded; older settings decided this card-wide (fav_on_closed, highlight_always). */
@@ -384,6 +414,7 @@ class ShutterPlanCard extends HTMLElement {
       try { this._favHid = localStorage.getItem(this._favKey()) === '1'; } catch (e) { this._favHid = false; }
     }
     if (this._data) this._render();
+    this._commit();
   }
   /* Open or closed is remembered on this device only. */
   _openKey() { return `shutter-plan-open:${this._config.title}`; }
@@ -419,32 +450,59 @@ class ShutterPlanCard extends HTMLElement {
   }
 
   connectedCallback() {
-    this._onData = (ev) => { this._data = spCache.data = ev.detail; this._render(); };
+    this._onData = (ev) => { this._use(spCache.data = ev.detail); this._render(); };
+    this._onDraft = () => { if (this._data && spInDialog(this)) { this._use(this._data); this._render(); } };
     window.addEventListener('shutter-plan-data', this._onData);
+    window.addEventListener('shutter-plan-draft', this._onDraft);
+    this._commit();
     if (this._hass && this.shadowRoot) this._load();
   }
-  disconnectedCallback() { window.removeEventListener('shutter-plan-data', this._onData); }
+  disconnectedCallback() { window.removeEventListener('shutter-plan-data', this._onData); window.removeEventListener('shutter-plan-draft', this._onDraft); }
+
+  /* The preview in the editor shows the unsaved rules, every other card the saved ones. */
+  _use(data) { this._data = spDraft && spInDialog(this) ? spDraft.data : data; }
+  /* Home Assistant has saved the card (its config with the token arrived on the dashboard): write the rules. */
+  async _commit() {
+    if (!spDraft || !this._hass || !this.isConnected || this._config?.rules !== spDraft.token || spInDialog(this)) return;
+    const draft = spDraft;
+    spDraft = null;
+    try {
+      const now = await this._hass.callWS({ type: 'shutter_plan/get' }), changes = spMerge(draft.base, draft.data, now);
+      if (!Object.keys(changes).length) return;
+      const data = await this._hass.callWS({ type: 'shutter_plan/save', ...changes });
+      this._error = '';
+      window.dispatchEvent(new CustomEvent('shutter-plan-data', { detail: data }));
+    } catch (e) { this._error = 'Regeln nicht gespeichert: ' + (e.message || e.code); this._render(); }
+  }
+  /* In the preview a change belongs to the editor and waits for "Speichern" like all others. */
+  _staged(changes) {
+    if (!spInDialog(this)) return false;
+    window.dispatchEvent(new CustomEvent('shutter-plan-stage', { detail: changes }));
+    return true;
+  }
+  _stagedCover(id, change) { return this._staged({ covers: { ...this._data.covers, [id]: { ...this._data.covers[id], ...change } } }); }
 
   set hass(hass) {
     this._hass = hass;
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
       spCalm(this, this.shadowRoot);
-      if (spCache.data) { this._data = spCache.data; this._render(); }
+      if (spCache.data) { this._use(spCache.data); this._render(); }
       this._load();
+      this._commit();
       return;
     }
     if (this._signature() !== this._sig && !this._dragging) this._render();
   }
 
   async _load() {
-    try { this._data = spCache.data = await this._hass.callWS({ type: 'shutter_plan/get' }); this._error = ''; }
+    try { this._use(spCache.data = await this._hass.callWS({ type: 'shutter_plan/get' })); this._error = ''; }
     catch (e) { this._error = e.message || 'Integration "Shutter Card" nicht eingerichtet'; }
     this._render();
   }
 
   _signature() {
-    return JSON.stringify([this._hass.themes?.darkMode, [...(this._pending?.keys() || [])], Object.keys(this._data?.covers || {}).map((id) => [this._hass.states[id]?.state, this._hass.states[id]?.attributes.current_position, this._hass.states[id]?.last_updated, spGuard(this._hass, this._data.covers[id])])]);
+    return JSON.stringify([this._hass.themes?.darkMode, [...(this._pending?.keys() || [])], Object.keys(this._data?.covers || {}).map((id) => [this._hass.states[id]?.state, this._hass.states[id]?.attributes.current_position, this._hass.states[id]?.last_updated, spGuard(this._hass, this._data.covers[id]), spContact(this._hass, this._data.covers[id])])]);
   }
   _pos(id) {
     const s = this._hass.states[id];
@@ -516,13 +574,13 @@ class ShutterPlanCard extends HTMLElement {
       : c.evening === 'position' ? `<mark class="p">${c.position} %</mark>`
       : c.evening === 'manual' ? `<mark class="h" title="nur manuell">${spIcon('hand', 12)}</mark>` : '';
     const move = this._moving(id);
-    const g = spGuard(this._hass, c), gt = g ? spGuardText(this._hass, c, g) : null;
-    const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>`
-      : g ? `<b class="gw" title="${spEsc(`${text}, ${gt[1]}`)}">${spIcon('lock', 10)}${text}</b>` : text;
+    const g = spGuard(this._hass, c), ct = spContact(this._hass, c);
+    const chip = ct ? `<span class="cc ${ct[0]}" title="${spEsc(g ? spGuardText(this._hass, c, g)[1] : ct[2])}">${g ? spIcon('lock', 9) : ''}${k > 4 ? ct[1] : ct[2]}</span>` : '';
+    const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>` : text;
     const fav = !!c.favorite;
     const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
     return `<div class="tile ${k > 4 ? 'tight' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}${mark}
-      <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), spType(this._config, id, name))}</button>
+      <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), spType(this._config, id, name))}${chip}</button>
       <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._config.controls)}</div></div>`;
   }
 
@@ -534,14 +592,14 @@ class ShutterPlanCard extends HTMLElement {
     const text = off ? 'n. erreichbar' : pct != null ? `${pct} %` : s.state === 'closed' ? 'zu' : 'offen';
     /* State always readable: the number stays in narrow rows too (short form). Where a slider would be but
        has no room, a stripe like the slider without knob shows the position below the number. */
-    const g = spGuard(this._hass, c) ? ' gw' : '';
+    const g = spGuard(this._hass, c), ct = spContact(this._hass, c);
     const canSet = (s?.attributes.supported_features ?? 0) & 4;
     const gauge = kind === 'both' && canSet && !off ? `<i class="gg" style="--p:${this._pos(id)}%" aria-hidden="true"></i>` : '';
     const status = (move ? `<b class="go">${move === 'up' ? '&#9650;' : move === 'down' ? '&#9660;' : '&#8230;'}</b>`
-      : `<span class="lt${g}">${text}</span><span class="sh${g}">${off ? '&ndash;' : text}</span>`) + gauge;
+      : `<span class="lt">${text}</span><span class="sh">${off ? '&ndash;' : text}</span>`) + gauge;
     const fav = !!c.favorite;
     const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
-    return `<div class="fr ${kind === 'both' ? 'b' : kind === 'slider' ? 's' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}<button class="fn" data-pic="${id}" title="${spEsc(name)}">${spEsc(spShort(name))}</button><span class="st" title="${spEsc(g ? `${text}, ${spGuardText(this._hass, c, spGuard(this._hass, c))[1]}` : text)}">${status}</span>${this._controls(id, kind)}</div>`;
+    return `<div class="fr ${kind === 'both' ? 'b' : kind === 'slider' ? 's' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}<button class="fn${ct ? ' two' : ''}" data-pic="${id}" title="${spEsc(name)}"><span>${spEsc(spShort(name))}</span>${ct ? `<small class="cs ${ct[0]}" title="${spEsc(g ? spGuardText(this._hass, c, g)[1] : ct[2])}">${g ? spIcon('lock', 9) : ''}<u class="lw">${ct[2]}</u><u class="sw2">${ct[1]}</u></small>` : ''}</button><span class="st" title="${spEsc(text)}">${status}</span>${this._controls(id, kind)}</div>`;
   }
   /* Flat rows only for one or two windows per line; from three on the tiles stay as before. */
   _frs(ids, k = this._cols()) { return `<div class="frs" style="--n:${k}">${ids.map((id) => this._flat(id)).join('')}</div>`; }
@@ -708,7 +766,7 @@ class ShutterPlanCard extends HTMLElement {
       const id = this._popup;
       const ex = !!cfg.popup_extras;
       popup = `<div class="veil" data-close><div class="pop${ex ? ' ex' : ''}"><div class="ph"><b>${spEsc(spName(this._hass, id))}</b><button class="x" data-x aria-label="schließen">&times;</button></div>
-        <div class="big">${spWindow(this._pos(id), spType(cfg, id, spName(this._hass, id)))}</div><div class="pc">${this._pos(id)} %</div>${d.covers[id].contact ? `<div class="gl">${spGuard(this._hass, d.covers[id]) ? `<b class="gw">${spIcon('lock', 12)}<span>${spGuardText(this._hass, d.covers[id], spGuard(this._hass, d.covers[id]))[1]}</span></b>` : ''}</div>` : ''}${this._controls(id, 'both')}${ex ? this._extras(id) : ''}</div>${this._xw ? this._wheelPanel() : ''}</div>`;
+        <div class="big">${spWindow(this._pos(id), spType(cfg, id, spName(this._hass, id)))}</div><div class="pc">${this._pos(id)} %</div>${this._popContact(d.covers[id])}${this._controls(id, 'both')}${ex ? this._extras(id) : ''}</div>${this._xw ? this._wheelPanel() : ''}</div>`;
     }
     root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)};--hla:${Math.round(0.44 * str)}%;--hlb:${Math.round(0.1 * str)}%;--hlc:${Math.min(100, Math.round(1.5 * str))}%">
       ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}</ha-card>${popup ? `<div class="${dark ? 'dk' : 'lt'}">${popup}</div>` : ''}`;
@@ -740,6 +798,11 @@ class ShutterPlanCard extends HTMLElement {
     this._fro.observe(flow);
   }
 
+  _popContact(c) {
+    const ct = spContact(this._hass, c), g = spGuard(this._hass, c);
+    if (!ct) return '';
+    return `<div class="gl"><span class="cc ${ct[0]}">${g ? spIcon('lock', 11) : ''}${ct[2]}</span>${g ? `<p>${spGuardText(this._hass, c, g)[1]}</p>` : ''}</div>`;
+  }
   /* Automation extras of one shutter, shown in the popup; who may change them follows the automation switch. */
   _extras(id) {
     const c = this._data.covers[id], can = !!(this._hass.user?.is_admin || this._data.auto_everyone), dis = can ? '' : 'disabled';
@@ -763,6 +826,7 @@ class ShutterPlanCard extends HTMLElement {
       <small class="hint" ${w.key === 'time' && w.value < '12:00' ? '' : 'hidden'}>Nach Mitternacht: zählt zum Vorabend.</small><button class="xd" data-xdone>Fertig</button></div>`;
   }
   async _extra(id, changes) {
+    if (this._stagedCover(id, { ...changes, ...('morning' in changes ? { open: changes.morning !== 'manual' } : {}), ...('skip' in changes ? { skip_all: changes.skip === 'all' } : {}) })) return;
     try {
       const data = await this._hass.callWS({ type: 'shutter_plan/cover', entity_id: id, changes });
       this._xerr = '';
@@ -846,12 +910,14 @@ class ShutterPlanCard extends HTMLElement {
     });
     all('[data-star]', 'click', async (el) => {
       const id = el.dataset.star;
+      if (this._stagedCover(id, { favorite: !this._data.covers[id].favorite })) return;
       try {
         const data = await this._hass.callWS({ type: 'shutter_plan/favorite', entity_id: id, favorite: !this._data.covers[id].favorite });
         window.dispatchEvent(new CustomEvent('shutter-plan-data', { detail: data }));
       } catch (e) { fail(e); }
     });
     all('[data-auto]', 'click', async () => {
+      if (this._staged({ enabled: !this._data.enabled })) return;
       try {
         const data = await this._hass.callWS({ type: 'shutter_plan/auto', enabled: !this._data.enabled });
         window.dispatchEvent(new CustomEvent('shutter-plan-data', { detail: data }));
@@ -881,21 +947,21 @@ class ShutterPlanCard extends HTMLElement {
         if (t === null) return;
         const goal = t === 'full' ? pos : dir === 'up' ? Math.min(pos, t) : Math.max(pos, t);
         if (goal === cur || (dir === 'up' ? goal < cur : goal > cur)) return;
-        if (this._data.covers[id].contact) { this._drive(id, goal, false); return; }
+        if (spLocks(this._data.covers[id])) { this._drive(id, goal, false); return; }
         goals.set(goal, [...(goals.get(goal) || []), id]);
         this._sent([id], dir);
       });
       goals.forEach((ids, goal) => this._hass.callService('cover', 'set_cover_position', { entity_id: ids, position: goal }));
     });
     all('[data-svc]', 'click', (el) => {
-      if (el.dataset.svc === 'close_cover' && this._data.covers[el.dataset.id]?.contact) { this._drive(el.dataset.id, 0, true); return; }
+      if (el.dataset.svc === 'close_cover' && spLocks(this._data.covers[el.dataset.id])) { this._drive(el.dataset.id, 0, true); return; }
       this._hass.callService('cover', el.dataset.svc, { entity_id: el.dataset.id });
       this._sent([el.dataset.id], { open_cover: 'up', close_cover: 'down', stop_cover: 'stop' }[el.dataset.svc]);
     });
     all('[data-slide]', 'input', (el) => { this._dragging = true; el.style.setProperty('--p', `${el.value}%`); });
     all('[data-slide]', 'change', (el) => {
       this._dragging = false;
-      if (this._data.covers[el.dataset.slide]?.contact) { this._drive(el.dataset.slide, Number(el.value), true); return; }
+      if (spLocks(this._data.covers[el.dataset.slide])) { this._drive(el.dataset.slide, Number(el.value), true); return; }
       this._hass.callService('cover', 'set_cover_position', { entity_id: el.dataset.slide, position: Number(el.value) });
     });
     all('[data-pic]', 'click', (el) => {
@@ -979,7 +1045,8 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 @container (max-width:199px){.fr .star{width:14px;margin-left:-4px}}
 .fr.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) var(--hla,22%),transparent),color-mix(in srgb,var(--hl) var(--hlb,5%),transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hl) var(--hlc,75%),transparent)}
 .fr.mv{animation:sp-pulse 1.2s ease-in-out infinite}
-@container (max-width:259px){.fr.b .swipe,.fr.b .sl,.fr .st .lt{display:none}.fr .st .sh{display:inline}.fr.b .fn{flex:1 1 0}.fr .st{min-width:0;font-size:9.5px}
+.cs u{text-decoration:none}.cs .sw2{display:none}
+@container (max-width:259px){.cs{gap:1px;font-size:9px}.cs svg{width:8px;height:8px;flex:none}.cs .lw{display:none}.cs .sw2{display:inline}.fr.b .swipe,.fr.b .sl,.fr .st .lt{display:none}.fr .st .sh{display:inline}.fr.b .fn{flex:1 1 0}.fr .st{min-width:0;font-size:9.5px}
 .fr.b{gap:3px}.fr.b .st{width:26px;min-width:26px;display:flex;flex-direction:column;align-items:stretch;text-align:center;font-size:9.5px}.fr.b .st .sh,.fr.b .st .go{line-height:12px}.fr.b .gg{display:block}}
 @container (max-width:199px){.fr{padding-left:9px;gap:3px}.fr .fn{font-size:11.5px}.fr .seg{width:72px}.fr .seg button{height:30px}.fr.s .fn{flex-basis:50%}.fr.b{gap:2px}.fr.b .seg{width:68px}}
 .grid.tg{gap:4px}.tile.tight{padding-left:2px;padding-right:2px;min-width:0}.tile.tight .seg{flex-direction:column;display:flex}.tile.tight .nm,.tile.tight .pc{font-size:10px}.tile.tight mark{font-size:8px;padding:1px 3px}.fl.tint{background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent)}
@@ -995,7 +1062,10 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .big .win{width:84px;height:109px}.pop .sl{height:22px;border-radius:11px;margin-top:10px}.pop .sl::-webkit-slider-thumb{height:26px;width:16px}.pop .seg{margin-top:10px}.pop .seg button{height:40px}
 .go{color:#5B9BD5;font-weight:700}button:active:not(:disabled){transform:scale(.94);filter:brightness(1.25)}
 .tile.mv{animation:sp-pulse 1.2s ease-in-out infinite}@keyframes sp-pulse{0%,100%{box-shadow:0 0 0 1px #5B9BD566}50%{box-shadow:0 0 0 3px #5B9BD5}}
-.dk{--warn:#EF8D4B}.lt{--warn:#A8501A}.gw{color:var(--warn);font-weight:700}.pc .gw,.gl .gw{display:inline-flex;align-items:center;justify-content:center;gap:3px}.tile .pc{height:12px;line-height:12px}.pc .gw{height:12px;line-height:12px;vertical-align:top}.gl{min-height:45px;margin-top:4px;font-size:11px;line-height:1.35;text-align:center}.gl svg{flex:none}.seg button.lock{opacity:.3}
+.dk{--warn:#EF8D4B}.lt{--warn:#A8501A}.pic{position:relative}.cc{display:inline-flex;align-items:center;justify-content:center;gap:2px;box-sizing:border-box;border-radius:7px;padding:1px 6px;font-size:9px;line-height:12px;font-weight:700;color:#222;white-space:nowrap;box-shadow:0 1px 4px #0005}.pic .cc{position:absolute;left:50%;bottom:0;transform:translateX(-50%);max-width:100%}.tight .cc{padding:1px 4px;font-size:8.5px}
+.cc.shut{background:#C6E0B4}.cc.open{background:#EF8D4B}.cc.tilt{background:#FFE8A2}.cc.none{background:#D9D9D9}.cs{display:flex;align-items:center;gap:3px;font-size:9.5px;line-height:12px;font-weight:600;color:var(--mut)}.cs.open,.cs.tilt,.cs.none{color:var(--warn)}
+.fr .fn.two{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:0}.fr .fn.two span{max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:15px}
+.tile .pc{height:12px;line-height:12px}.gl{min-height:52px;margin-top:6px;font-size:11px;line-height:1.35;text-align:center}.gl .cc{font-size:11px;line-height:16px;padding:1px 9px;border-radius:9px}.gl p{margin:4px 0 0;color:var(--mut)}.seg button.lock{opacity:.3}
 .empty,.err{font-size:13px;color:var(--mut)}.err{color:var(--error-color,#c00)}
 .flow{position:relative;display:grid;grid-template-columns:repeat(60,minmax(0,1fr));column-gap:0;row-gap:28px;margin:24px calc(var(--g,14px) / -2) 0}
 .flow .tile{width:auto;z-index:1;margin:0 calc(var(--g,14px) / 2)}
@@ -1031,14 +1101,23 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 
 /* Card editor: display options live in the card, schedule and rules in the integration. */
 class ShutterPlanCardEditor extends HTMLElement {
-  setConfig(config) { this._config = { ...config }; if (this._data) this._render(); }
+  setConfig(config) {
+    /* The own change coming back from Home Assistant draws nothing again. */
+    const echo = this._config && JSON.stringify(this._config) === JSON.stringify(config);
+    this._config = { ...config };
+    if (this._data && !echo) this._render();
+  }
+  connectedCallback() { this._onStage = (ev) => this._save(ev.detail); window.addEventListener('shutter-plan-stage', this._onStage); }
+  disconnectedCallback() { window.removeEventListener('shutter-plan-stage', this._onStage); }
   set hass(hass) {
     this._hass = hass;
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
       spCalm(this, this.shadowRoot);
       this._tab = 'covers';
-      if (spCache.data) { this._data = spCache.data; this._render(); }
+      /* Same dialog (e.g. back from the code editor): go on with the unsaved rules; otherwise start clean. */
+      if (spDraft && spDraft.token !== this._config?.rules) spDraft = null;
+      if (spDraft || spCache.data) { this._data = spDraft?.data || spCache.data; this._render(); }
       this._loadPicker();
       this._load();
     } else {
@@ -1057,17 +1136,18 @@ class ShutterPlanCardEditor extends HTMLElement {
     } catch (e) { /* the own search list stays */ }
   }
   async _load() {
-    try { this._data = await this._hass.callWS({ type: 'shutter_plan/get' }); this._error = ''; }
+    if (spDraft) return;
+    try { const now = await this._hass.callWS({ type: 'shutter_plan/get' }); if (spDraft) return; this._data = this._base = spCache.data = now; this._error = ''; }
     catch (e) { this._error = e.message || 'Integration "Shutter Card" nicht eingerichtet'; }
     this._render();
   }
-  async _save(changes) {
-    try {
-      this._data = spCache.data = await this._hass.callWS({ type: 'shutter_plan/save', ...changes });
-      this._error = '';
-      window.dispatchEvent(new CustomEvent('shutter-plan-data', { detail: this._data }));
-    } catch (e) { this._error = 'Nicht gespeichert: ' + (e.message || e.code); }
-    this._render();
+  /* Rules wait for "Speichern": keep them as a draft and tell Home Assistant that the card has changed. */
+  _save(changes) {
+    const token = Date.now().toString(36);
+    spDraft = { token, base: spDraft?.base || spClone(this._base || this._data), data: spClone({ ...this._data, ...changes }) };
+    this._data = spDraft.data;
+    this._set('rules', token);
+    window.dispatchEvent(new CustomEvent('shutter-plan-draft'));
   }
   _set(key, value) {
     this._config = { ...this._config, [key]: value };
@@ -1174,10 +1254,11 @@ class ShutterPlanCardEditor extends HTMLElement {
   _contact(id, c) {
     const phones = Object.keys(this._hass.services?.notify || {}).filter((n) => n.startsWith('mobile_app_')).sort(), on = this._data.notify || [];
     const label = (n) => spEsc(n.replace('mobile_app_', '').replace(/_/g, ' '));
-    return `<em class="sec">Fliegengitter-Modus <button class="info" data-cinfo aria-label="Erklärung" aria-expanded="${!!this._cinfo}">i</button></em>
-      ${this._cinfo ? '<p class="help">Für Fliegengittertüren und alles andere, was dem Rollladen im Weg stehen kann: Mit einem Tür- oder Fensterkontakt fährt dieses Fenster nur herunter, solange der Kontakt geschlossen meldet. Hoch geht immer. Öffnet sich der Kontakt beim Schließen, stoppt der Rollladen.<br><b>Kontakt nicht erreichbar oder Batterie schwach:</b> Herunter geht nur noch mit den Tasten und dem Slider dieses Fensters, nicht mit Automatik, Alle- und Etagentasten.<br><b>Wandtaster und andere Apps</b> laufen an der Prüfung vorbei; dort wird bei offenem Kontakt sofort gestoppt.<br><b>Meldungen</b> gelten für alle Fenster mit Kontakt. Ohne Auswahl erscheinen sie in Home Assistant.</p>' : ''}
+    return `<em class="sec">Tür- oder Fensterkontakt <button class="info" data-cinfo aria-label="Erklärung" aria-expanded="${!!this._cinfo}">i</button></em>
+      ${this._cinfo ? '<p class="help">Die Stellung des Kontakts erscheint am Fenster und im Popup.<br><b>Fliegengitter-Modus:</b> Für Fliegengittertüren und alles andere, was dem Rollladen im Weg stehen kann. Das Fenster fährt nur herunter, solange der Kontakt geschlossen meldet. Hoch geht immer. Öffnet sich der Kontakt beim Schließen, stoppt der Rollladen.<br><b>Kontakt nicht erreichbar oder Batterie schwach:</b> Herunter geht nur noch mit den Tasten und dem Slider dieses Fensters, nicht mit Automatik, Alle- und Etagentasten.<br><b>Wandtaster und andere Apps</b> laufen an der Prüfung vorbei; dort wird bei offenem Kontakt sofort gestoppt.<br><b>Meldungen</b> gelten für alle Fenster im Fliegengitter-Modus. Ohne Auswahl erscheinen sie in Home Assistant.</p>' : ''}
       ${customElements.get('ha-selector') ? `<div data-contact="${id}"></div>` : `<input type="text" data-contacttext="${id}" placeholder="binary_sensor. …" value="${spEsc(c.contact || '')}">`}
-      ${c.contact && phones.length ? `<em>Meldungen an</em>${phones.map((n) => this._switch(`data-notify="${n}"`, on.includes(n), label(n))).join('')}` : ''}`;
+      ${c.contact ? this._switch(`data-lock="${id}"`, spLocks(c), 'Fliegengitter-Modus (Runter sperren, wenn offen)') : ''}
+      ${spLocks(c) && phones.length ? `<div class="sub"><em>Meldungen an</em>${phones.map((n) => this._switch(`data-notify="${n}"`, on.includes(n), label(n))).join('')}</div>` : ''}`;
   }
 
   /* Search all cover entities, including groups and ones that were not detected. */
@@ -1293,7 +1374,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       `<button class="colorfold" data-advfold aria-expanded="${!!this._adv}"><span>Je Etage anpassen</span>${spIcon(this._adv ? 'up' : 'down', 16)}</button>` + (this._adv ? perFloor : '');
 
     const favoriten = `<em>Favoriten ${info('data-favinfo', this._favinfo)}</em>` +
-      (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Sie sind immer farbig hervorgehoben (Stärke 0 % schaltet die Farbe ab). Du legst sie hier fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern am Fenster. Beides ist dasselbe und wirkt sofort für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Im Favoritenbereich</b> (Platz ganz oben): je Favorit, ob er im Block unter der Kopfzeile steht; sonst ist er nur in seiner Etage hervorgehoben. Der Pfeil bei Einzelne Fenster ändert den Block nicht.<br><b>Zugeklappt sichtbar</b> (Platz in der Etage): je Favorit, ob er bei zugeklappter Karte bzw. Etage stehen bleibt.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile, mit eigener Zahl Felder je Zeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage.<br><b>Felder je Zeile:</b> bei 1 oder 2 werden die Fenster flache Zeilen wie die Etagentasten, ab 3 Kacheln. Das gilt überall in der Karte.</p>' : '') +
+      (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Sie sind immer farbig hervorgehoben (Stärke 0 % schaltet die Farbe ab). Du legst sie hier fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern am Fenster. Beides ist dasselbe und gilt für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Im Favoritenbereich</b> (Platz ganz oben): je Favorit, ob er im Block unter der Kopfzeile steht; sonst ist er nur in seiner Etage hervorgehoben. Der Pfeil bei Einzelne Fenster ändert den Block nicht.<br><b>Zugeklappt sichtbar</b> (Platz in der Etage): je Favorit, ob er bei zugeklappter Karte bzw. Etage stehen bleibt.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile, mit eigener Zahl Felder je Zeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage.<br><b>Felder je Zeile:</b> bei 1 oder 2 werden die Fenster flache Zeilen wie die Etagentasten, ab 3 Kacheln. Das gilt überall in der Karte.</p>' : '') +
       this._switch('data-favstar', c.fav_star, 'Sterne an den Fenstern anzeigen') +
       pick('fav_place', 'Platz', [['floor', 'In der Etage oben'], ['top', 'Ganz oben']]) +
       (c.fav_place === 'floor' ? this._switch('data-favkeep', c.fav_floor_keep, 'Auch bei zugeklappter Etage zeigen')
@@ -1303,7 +1384,7 @@ class ShutterPlanCardEditor extends HTMLElement {
         return this._switch(`data-fav="${id}"`, fav, nm) + (fav ? `<div class="sub">${this._switch(`data-keep="${id}"`, spKeep(c, this._data.covers, id), spKeepLabel(c))}</div>` : '');
       }).join('')).join('');
 
-    const zugriff = this._switch('data-autoall', !!this._data.auto_everyone, 'Automatik-Schalter und Popup-Extras für alle Benutzer bedienbar (sonst nur Administratoren, wird sofort gespeichert)');
+    const zugriff = this._switch('data-autoall', !!this._data.auto_everyone, 'Automatik-Schalter und Popup-Extras für alle Benutzer bedienbar (sonst nur Administratoren)');
 
     return this._group('karte', 'Karte', `${c.columns} Fenster je Zeile, Kopfzeile: ${{ none: 'nichts', favs: 'Favoriten', all: 'alles darunter' }[spHead(c)]}`, karte) +
       this._group('tasten', 'Kopfzeile und Schutz', `${buttonsName}, Schutz ${c.safety === 'off' ? 'aus' : 'an'}`, tasten) +
@@ -1320,7 +1401,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     const body = d ? { covers: () => this._covers(), times: () => this._times(), persons: () => this._persons(), view: () => this._view() }[this._tab]() : '';
     this.shadowRoot.innerHTML = `<style>${SP_EDIT_CSS}:host{--hl:${spColor(this._config.highlight_color)}}</style><div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${this._tab === k ? 'sel' : ''}">${t}</button>`).join('')}</div>
     ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}
-    <p>${{ covers: 'Regeln und Favoriten werden sofort gespeichert. Etage, Fenstertyp, Reihenfolge und Favoritenbereich erst mit "Speichern".', times: 'Wird sofort gespeichert.', persons: 'Wird sofort gespeichert.', view: 'Wird mit "Speichern" übernommen.' }[this._tab]}</p>`;
+    <p>Alle Änderungen gelten erst nach "Speichern".</p>`;
     this._bind();
   }
 
@@ -1377,10 +1458,11 @@ class ShutterPlanCardEditor extends HTMLElement {
       const c = covers(), rule = c[el.dataset.copy];
       this._floorsUsed().find((f) => f.ids.includes(el.dataset.copy)).ids.forEach((id) => {
         /* The contact belongs to one window and is never copied. */
-        const { contact } = c[id];
+        const { contact, lock } = c[id];
         c[id] = { ...rule };
         delete c[id].contact;
-        if (contact) c[id].contact = contact;
+        delete c[id].lock;
+        if (contact) Object.assign(c[id], { contact, ...(lock === undefined ? {} : { lock }) });
       });
       this._save({ covers: c });
     });
@@ -1394,7 +1476,14 @@ class ShutterPlanCardEditor extends HTMLElement {
       picker.addEventListener('value-changed', (e) => { e.stopPropagation(); if (e.detail.value) add(e.detail.value); });
       slot.append(picker);
     }
-    const setContact = (id, value) => { const c = covers(); if (value) c[id].contact = value; else delete c[id].contact; this._save({ covers: c }); };
+    const setContact = (id, value) => { const c = covers(); if (value) {
+        c[id].contact = value;
+        /* A door contact usually stands for something in the way; a window contact only shows its state. */
+        c[id].lock = this._hass.states[value]?.attributes.device_class === 'door';
+      } else { delete c[id].contact; delete c[id].lock; }
+      this._save({ covers: c });
+    };
+    q('[data-lock]', 'change', (el) => cover(el.dataset.lock, { lock: el.checked }));
     this.shadowRoot.querySelectorAll('[data-contact]').forEach((box) => {
       const id = box.dataset.contact, picker = document.createElement('ha-selector');
       picker.hass = this._hass;

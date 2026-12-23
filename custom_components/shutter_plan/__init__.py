@@ -45,6 +45,7 @@ COVER = vol.Schema(
         vol.Optional("morning_position", default=50): vol.All(int, vol.Range(0, 100)),
         vol.Optional("time", default="00:00"): CLOCK,
         vol.Optional("contact"): cv.entity_domain("binary_sensor"),
+        vol.Optional("lock"): bool,
     }
 )
 
