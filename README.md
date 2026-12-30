@@ -9,6 +9,11 @@
 
 Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Regeln je Fenster, ohne Helfer und ohne YAML.
 
+<p align="center">
+  <img src="docs/vorschau-dunkel.png" alt="Vorschau dunkel" width="300">
+  <img src="docs/vorschau-hell.png" alt="Vorschau hell" width="300">
+</p>
+
 ## Funktionen
 - Zeitfenster morgens und abends je Wochentag
 - Je Fenster morgens und abends: automatisch, zu einer frei wählbaren Uhrzeit, teilweise oder nur manuell
@@ -30,6 +35,9 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Pulsieren beim Fahren folgt der Meldung aus Home Assistant (öffnet, schließt)
 - Automatik-Schalter wahlweise nur für Administratoren oder für alle Benutzer
 - Optionaler Tastenschutz (halten, zweimal tippen, wahlweise eines davon oder beides nacheinander); der Automatik-Schalter hat eine eigene Schutz-Auswahl (Wie oben, Aus oder eine der Stufen); frei wählbare Hervorhebungsfarbe
+- Namen stehen zweizeilig statt abgeschnitten; je Fenster ein eigener Kurzname, ein senkrechter Strich setzt den Umbruch (`Arbeits|zimmer`)
+- Symbol der Kopfzeile frei wählbar: [Smart-Home-Icons](https://github.com/LinnFidelius/smart-home-icons) in sieben Stilen oder jedes `mdi`-Symbol
+- Rahmen, Schrift und Farben folgen dem Theme von Home Assistant, hell und dunkel
 - Beliebige cover-Entitäten per Suche hinzufügen
 - Alle Einstellungen im Karteneditor, übernommen erst mit "Speichern"; nicht erkannte Fenster manuell hinzufügbar
 - Karte `custom:shutter-plan-card`; die Automatik ist nach der Einrichtung ausgeschaltet
@@ -42,6 +50,7 @@ HACS, benutzerdefiniertes Repository (Typ Integration), danach unter Geräte & D
 - [Energiefluss Card](https://github.com/LinnFidelius/energiefluss-card): Energiefluss im SMA-Stil
 - [Server Card](https://github.com/LinnFidelius/server-card): Hypervisor und NAS auf einen Blick
 - [Room Climate Card](https://github.com/LinnFidelius/room-climate-card): Raumklima nach Stockwerken
+- [Update Card](https://github.com/LinnFidelius/update-card): Updates auf einen Blick
 - [Smart-Home-Icons](https://github.com/LinnFidelius/smart-home-icons): Symbole im einheitlichen Stil
 
 ## Hinweis

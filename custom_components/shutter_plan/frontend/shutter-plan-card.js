@@ -37,13 +37,72 @@ function spOutline(rs) {
   }
   return d + 'Z';
 }
-const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, fav_place: 'top', fav_on_closed: true, fav_on_open: true, fav_floor_keep: true, fav_star: false, popup_extras: false, floor_flow: false, floor_break: {}, floor_order: [], floor_cols: {}, floor_color: {}, floor_tone: 'alt', floor_join: true, floor_right: {}, floor_lead: {}, safety_auto_mode: '', stages: false, fav_cols: 0 };
+const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, fav_place: 'top', fav_on_closed: true, fav_on_open: true, fav_floor_keep: true, fav_star: false, popup_extras: false, floor_flow: false, floor_break: {}, floor_order: [], floor_cols: {}, floor_color: {}, floor_tone: 'alt', floor_join: true, floor_right: {}, floor_lead: {}, safety_auto_mode: '', stages: false, fav_cols: 0, short: {}, show_icons: true, head_icon: '', icon_style: '3d-frei' };
+const SP_VERSION = '0.23.0';
 const SP_TONES = ['#9AC1E4', '#CCCCFF'];
 const SP_FLOOR_COLORS = [['Blau', '#9AC1E4'], ['Lila', '#CCCCFF'], ['Gelb', '#FFE8A2'], ['Grün', '#C6E0B4'], ['Rosa', '#FFCCFF'], ['Orange', '#F8CBAD'], ['Türkis', '#CCFFFF'], ['Grau', '#EDEDED']];
 /* Own floor order first (as saved), floors not listed keep their position after it. */
 const spOrder = (floors, order = []) => { const r = (f) => { const i = order.indexOf(f.name); return i < 0 ? order.length : i; }; return floors.map((f, i) => [f, i]).sort((a, b) => r(a[0]) - r(b[0]) || a[1] - b[1]).map((x) => x[0]); };
 const SP_PART = { morning: ['06:00','08:00'], evening: ['17:00','22:00'] };
 const spEsc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* Shared with the other cards: names with own line break, symbol styles, fold triangle (right side, tip up = open). */
+const spShy = (t) => t.replace(/([a-zäöüß]{3,})(zimmer|raum|keller|abgang|schrank|küche|haus|garten|boden|flur)/g, '$1&shy;$2');
+const spLabel = (t) => spShy(spEsc(t)).split('|').map((p) => p.trim()).reduce((o, p, i, a) => (i === 0 ? p : `${o}${/[A-Za-zÄÖÜäöüß]$/.test(a[i - 1]) && /^[a-zäöüß]/.test(p) ? '-' : ''}<br>${p}`), '');
+const spPlain = (t) => String(t || '').replace(/(.)?\s*\|\s*(.)?/g, (m, a, b) => `${a || ''}${a && b && /[A-Za-zÄÖÜäöüß]/.test(a) && /[a-zäöüß]/.test(b) ? '' : ' '}${b || ''}`).trim();
+const SP_STYLES = [['3d-frei', '3D'], ['3d', '3D Sockel'], ['2d-frei', '2D'], ['2d', '2D Sockel'], ['icon-frei', 'Icon'], ['icon', 'Icon Sockel'], ['linie', 'Linie']];
+const spStyle = (v, d = '3d-frei') => (SP_STYLES.some(([k]) => k === v) ? v : d);
+// Symbol als HTML: farbiges Bild der Smart-Home-Icons in der gewählten Form, „Linie“ und Home-Assistant-Symbole als ha-icon
+function spSymHtml(icon, style, cls, size = 22) {
+  if (String(icon).startsWith('shi:')) {
+    const n = icon.slice(4);
+    if (style !== 'linie' && window.shiBild) {
+      const alt = style === 'icon' ? 'icon-frei' : '';
+      const u = window.shiBild(n, style) || (alt && window.shiBild(n, alt)) || window.shiBild(n, '3d-frei');
+      if (u) return `<img class="${cls}" src="${u}" alt="" draggable="false">`;
+    }
+    const has = window.customIcons?.shi || window.shiBild;
+    return `<span class="${cls} ln"><ha-icon icon="${has ? spEsc(icon) : 'mdi:window-shutter'}" style="--mdc-icon-size:${size}px"></ha-icon></span>`;
+  }
+  return `<span class="${cls} ln"><ha-icon icon="${spEsc(icon)}" style="--mdc-icon-size:${size}px"></ha-icon></span>`;
+}
+
+const spTri = (open) => `<svg class="tri" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="${open ? 'M7 14l5-5 5 5z' : 'M7 10l5 5 5-5z'}" fill="currentColor"/></svg>`;
+/* Take over new HTML without rebuilding: unchanged elements stay, so nothing jumps, a running drag, the focus
+   and the scroll position survive. Elements filled by script carry data-keep and are only replaced when its value changes. */
+function spMorph(a, b) {
+  const an = [...a.childNodes], bn = [...b.childNodes];
+  bn.forEach((y, i) => {
+    const x = an[i];
+    if (!x) { a.appendChild(y); return; }
+    if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { a.replaceChild(y, x); return; }
+    if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; return; }
+    if (x.getAttribute('data-keep') !== y.getAttribute('data-keep')) { a.replaceChild(y, x); return; }
+    if (x.classList.contains('on') && x.matches('.swipe, .vs')) return; // slider under the finger
+    for (const at of [...x.attributes]) if (!y.hasAttribute(at.name)) x.removeAttribute(at.name);
+    for (const at of [...y.attributes]) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
+    if (x.nodeName === 'INPUT') {
+      if (x.type === 'checkbox') x.checked = y.hasAttribute('checked');
+      else if (x.type === 'range' || x.getRootNode().activeElement !== x) { const v = y.getAttribute('value') ?? ''; if (x.value !== v) x.value = v; }
+    }
+    if (x.hasAttribute('data-keep')) return;
+    spMorph(x, y);
+  });
+  for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
+}
+function spPatch(root, html, upright = false) {
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  t.content.querySelectorAll('input.sl, .range input').forEach((el) => (upright && el.closest('.tile.tight') ? spUprightWrap(el) : spSwipeWrap(el)));
+  spMorph(root, t.content);
+}
+/* One listener per element, selector and event, although the elements stay over many renders. */
+const spOn = (root, sel, ev, fn) => root.querySelectorAll(sel).forEach((el) => {
+  const k = `${ev}|${sel}`, done = (el._on ??= new Set());
+  if (done.has(k)) return;
+  done.add(k);
+  el.addEventListener(ev, (e) => { if (el.matches(sel)) fn(el, e); });
+});
 
 const spName = (hass, id) => hass.states[id]?.attributes.friendly_name || id;
 const spFloor = (hass, id) => {
@@ -71,14 +130,20 @@ const spSort = (ids, order = []) => {
    The value changes relative to where it was; 'input' and 'change' fire as for a native slider. */
 /* Upright slider beside upright buttons. Only a short hold on the knob grabs it,
    everywhere else the page scrolls. */
-const spUpright = (input) => {
+const spUprightWrap = (input) => {
   if (input.disabled) return;
   const box = document.createElement('span');
   box.className = 'vs';
+  box.style.cssText = `--v:${input.value}%;--vn:${input.value}`;
   input.replaceWith(box);
   box.innerHTML = '<span class="tr"><i></i><b></b></span><span class="bub"></span>';
   box.append(input);
   input.hidden = true;
+};
+const spUpright = (box) => {
+  if (box._b) return;
+  box._b = true;
+  const input = box.querySelector('input');
   const track = box.firstChild, knob = track.lastChild, bub = box.querySelector('.bub');
   const paint = () => {
     box.style.setProperty('--v', `${input.value}%`);
@@ -119,7 +184,7 @@ const spUpright = (input) => {
 const SP_CANCEL = 60;
 /* Short sliders get at least this many pixels for 0 to 100 %, so one percent is about two pixels and easy to hit. */
 const SP_SPAN = 200;
-const spSwipe = (input) => {
+const spSwipeWrap = (input) => {
   if (input.disabled) return;
   const box = document.createElement('span');
   box.className = 'swipe';
@@ -129,9 +194,14 @@ const spSwipe = (input) => {
   bub.className = 'bub';
   box.append(bub);
   input.style.pointerEvents = 'none';
+};
+const spSwipe = (box) => {
+  if (box._b) return;
+  box._b = true;
+  const input = box.querySelector('input'), bub = box.querySelector('.bub');
   let start = null;
-  const flip = input.dir === 'rtl';
   const show = () => {
+    const flip = input.dir === 'rtl';
     const v = Number(input.value), at = flip ? 100 - v : v;
     bub.style.left = `${at}%`;
     bub.textContent = start?.off ? 'Abbrechen' : `${v} %`;
@@ -154,7 +224,7 @@ const spSwipe = (input) => {
     }
     const r = box.getBoundingClientRect();
     start.off = Math.abs(e.clientY - start.y) > SP_CANCEL || e.clientX < r.left - SP_CANCEL || e.clientX > r.right + SP_CANCEL;
-    input.value = start.off ? start.v : Math.round(Math.max(0, Math.min(100, start.v + ((flip ? start.x - e.clientX : e.clientX - start.x) / Math.max(box.clientWidth, SP_SPAN)) * 100)));
+    input.value = start.off ? start.v : Math.round(Math.max(0, Math.min(100, start.v + ((input.dir === 'rtl' ? start.x - e.clientX : e.clientX - start.x) / Math.max(box.clientWidth, SP_SPAN)) * 100)));
     show();
     input.dispatchEvent(new Event('input'));
   });
@@ -310,8 +380,8 @@ function spWheelN(el, min, max, value, onChange) {
 }
 /* Percent entry shared by card popup and editor: wheel and free number field, both stay in step. */
 const spPctPanel = (w, cls) => `<div class="${cls}" role="dialog" aria-label="${spEsc(w.label)}"><div class="ph"><b>${spEsc(w.label)}</b><button class="x" data-pcancel aria-label="abbrechen">&times;</button></div>
-  <div class="pnum"><input type="text" inputmode="numeric" maxlength="3" value="${w.value}" data-pnum aria-label="Prozent"><span>%</span></div>
-  <div class="wheels pw"><div class="wheel" data-pwheel aria-label="Prozent"></div></div><button class="xd" data-pdone>Fertig</button></div>`;
+  <div class="pnum"><input type="text" inputmode="numeric" maxlength="3" value="${w.value}" data-pnum autocomplete="off" aria-label="Prozent"><span>%</span></div>
+  <div class="wheels pw"><div class="wheel" data-keep="${spEsc(w.key)}" data-pwheel aria-label="Prozent"></div></div><button class="xd" data-pdone>Fertig</button></div>`;
 /* Wire wheel and number field inside a rendered panel; returns nothing, keeps w.value current. */
 const spPctBind = (root, w) => {
   const wheel = root.querySelector('[data-pwheel]'), num = root.querySelector('[data-pnum]');
@@ -454,10 +524,12 @@ class ShutterPlanCard extends HTMLElement {
     this._onDraft = () => { if (this._data && spInDialog(this)) { this._use(this._data); this._render(); } };
     window.addEventListener('shutter-plan-data', this._onData);
     window.addEventListener('shutter-plan-draft', this._onDraft);
+    this._onKey = (e) => { if (e.key !== 'Escape' || !this._popup) return; if (this._xw) this._xw = null; else { this._popup = null; this._xerr = ''; } this._render(); };
+    window.addEventListener('keydown', this._onKey);
     this._commit();
     if (this._hass && this.shadowRoot) this._load();
   }
-  disconnectedCallback() { window.removeEventListener('shutter-plan-data', this._onData); window.removeEventListener('shutter-plan-draft', this._onDraft); }
+  disconnectedCallback() { window.removeEventListener('keydown', this._onKey); window.removeEventListener('shutter-plan-data', this._onData); window.removeEventListener('shutter-plan-draft', this._onDraft); }
 
   /* The preview in the editor shows the unsaved rules, every other card the saved ones. */
   _use(data) { this._data = spDraft && spInDialog(this) ? spDraft.data : data; }
@@ -563,6 +635,14 @@ class ShutterPlanCard extends HTMLElement {
     return (kind !== 'buttons' ? slider : '') + (kind !== 'slider' ? buttons : '');
   }
 
+  /* Short name of the card (| sets the line break), otherwise the name without "Rollo". */
+  _nm(id, name) { return spLabel(this._config.short?.[id] || spShort(name)); }
+  /* Two lines for the names of all tiles as soon as one of them needs it, so the buttons stay in line. */
+  _twoLines(ids, cols) {
+    const w = ((this.offsetWidth || 390) - 28) / cols - 12;
+    return ids.some((id) => { const n = this._config.short?.[id] || spShort(spName(this._hass, id)); return n.includes('|') || n.length * 5.7 > w; });
+  }
+
   _cols() { const n = Number(this._config.columns); return [1, 2, 3, 4, 5, 6].includes(n) ? n : 4; }
   _tile(id, place = '', k = this._cols()) {
     const c = this._data.covers[id];
@@ -581,7 +661,7 @@ class ShutterPlanCard extends HTMLElement {
     const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
     return `<div class="tile ${k > 4 ? 'tight' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}${mark}
       <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), spType(this._config, id, name))}${chip}</button>
-      <div class="nm" title="${spEsc(name)}">${spEsc(spShort(name))}</div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._config.controls)}</div></div>`;
+      <div class="nm" title="${spEsc(name)}"><span lang="de">${this._nm(id, name)}</span></div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._config.controls)}</div></div>`;
   }
 
   /* Flat one-line row, used wherever one or two windows share a line:
@@ -599,7 +679,7 @@ class ShutterPlanCard extends HTMLElement {
       : `<span class="lt">${text}</span><span class="sh">${off ? '&ndash;' : text}</span>`) + gauge;
     const fav = !!c.favorite;
     const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
-    return `<div class="fr ${kind === 'both' ? 'b' : kind === 'slider' ? 's' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}<button class="fn${ct ? ' two' : ''}" data-pic="${id}" title="${spEsc(name)}"><span>${spEsc(spShort(name))}</span>${ct ? `<small class="cs ${ct[0]}" title="${spEsc(g ? spGuardText(this._hass, c, g)[1] : ct[2])}">${g ? spIcon('lock', 9) : ''}<u class="lw">${ct[2]}</u><u class="sw2">${ct[1]}</u></small>` : ''}</button><span class="st" title="${spEsc(text)}">${status}</span>${this._controls(id, kind)}</div>`;
+    return `<div class="fr ${kind === 'both' ? 'b' : kind === 'slider' ? 's' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}<button class="fn${ct ? ' two' : ''}" data-pic="${id}" title="${spEsc(name)}"><span lang="de">${this._nm(id, name)}</span>${ct ? `<small class="cs ${ct[0]}" title="${spEsc(g ? spGuardText(this._hass, c, g)[1] : ct[2])}">${g ? spIcon('lock', 9) : ''}<u class="lw">${ct[2]}</u><u class="sw2">${ct[1]}</u></small>` : ''}</button><span class="st" title="${spEsc(text)}">${status}</span>${this._controls(id, kind)}</div>`;
   }
   /* Flat rows only for one or two windows per line; from three on the tiles stay as before. */
   _frs(ids, k = this._cols()) { return `<div class="frs" style="--n:${k}">${ids.map((id) => this._flat(id)).join('')}</div>`; }
@@ -610,16 +690,16 @@ class ShutterPlanCard extends HTMLElement {
   }
   _fl(name) { return this._floors.find((f) => f.name === name) || { name, ids: Object.keys(this._data.covers) }; }
 
-  _chev(f) { return `<span class="chev">${spIcon(this._shut().includes(f.name) ? 'down' : 'up', 14)}</span>`; }
+  _chev(f) { return `<span class="chev">${spTri(!this._shut().includes(f.name))}</span>`; }
   _floorBar(f, fold = false) {
     const n = spEsc(f.name), slide = this._slidable(f.ids);
     const avg = slide.length ? Math.round(slide.reduce((a, id) => a + this._pos(id), 0) / slide.length) : 0;
     const busy = f.ids.some((id) => this._moving(id));
-    return `<div class="fb ${busy ? 'busy' : ''}" ${fold ? `data-ffold="${n}"` : ''}><h2>${n}</h2>${fold ? this._chev(f) : ''}
+    return `<div class="fb ${busy ? 'busy' : ''}" ${fold ? `data-ffold="${n}"` : ''}><h2>${n}</h2>
       ${slide.length ? `<input class="sl" dir="rtl" type="range" min="0" max="100" value="${avg}" style="--p:${avg}%" data-fslide="${n}" aria-label="${n} Position">` : '<span class="gap"></span>'}<div class="seg">
         <button data-move="up" data-floor="${n}" aria-label="${n} hoch">${spIcon('up')}</button>
         <button data-stop="${n}" aria-label="${n} stopp">${spIcon('stop', 16)}</button>
-        <button data-move="down" data-floor="${n}" aria-label="${n} runter">${spIcon('down')}</button></div></div>`;
+        <button data-move="down" data-floor="${n}" aria-label="${n} runter">${spIcon('down')}</button></div>${fold ? this._chev(f) : ''}</div>`;
   }
 
   /* One or two windows per line: flat rows everywhere in the card; from three on tiles. */
@@ -674,7 +754,7 @@ class ShutterPlanCard extends HTMLElement {
         const ids = idsOf(f, only), tint = cfg.floor_color?.[f.name];
         /* Every floor (open or folded) heads with the same compact bar: name, slider, up, stop, down,
            so folding a floor never changes the height of its head. */
-        const bar = !only ? this._floorBar(f, cfg.click_floor) : gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
+        const bar = !only ? this._floorBar(f, cfg.click_floor) : gathered ? `<div class="fb" ${cfg.click_floor && !only ? `data-ffold="${spEsc(f.name)}"` : ''}><h2>${spEsc(f.name)}</h2><span class="gap"></span>${cfg.click_floor && !only ? this._chev(f) : ''}</div>` : this._floorBar(f, cfg.click_floor && !only);
         return `<section class="fl${tint ? ' tint' : ''}" ${tint ? `style="--t:${tint}"` : ''}>${bar}${ids.length ? this._grid(ids, kOf(f.name)) : ''}</section>`;
       };
       /* Floors continue in one row. Every floor is one frame: pieces in neighbouring rows that overlap
@@ -747,17 +827,19 @@ class ShutterPlanCard extends HTMLElement {
           });
         });
         /* The frames themselves are drawn by _frames() as one outline per connected group of pieces. */
-        return `<div class="flow" style="--g:${gap}px"><svg class="fsvg" aria-hidden="true"></svg>${out}</div>`;
+        return `<div class="flow" style="--g:${gap}px"><svg class="fsvg" aria-hidden="true" data-keep></svg>${out}</div>`;
       };
       const closedFavs = !this._open && floorFav
         ? (flowOn ? flow(floors.filter((f) => f.ids.some((id) => kept.has(id))).map((f) => [f, idsOf(f, true), true])) : floors.filter((f) => f.ids.some((id) => kept.has(id))).map((f) => section(f, true)).join('')) : '';
       /* Header only plus the all-buttons (not the floor buttons) while folded down to the header. */
       const mini = this._isMini(), headTap = spHead(cfg) !== 'none';
       const global = cfg.buttons === 'floors' ? '' : top;
-      body = `<div class="head ${headTap ? 'tap' : ''}" ${headTap ? 'data-hfold' : ''}><div class="orb">${spWindow(50)}</div><div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${moving ? `<b class="go">${moving} ${moving === 1 ? 'Rollladen fährt' : 'Rollläden fahren'} …</b>` : `${open} von ${ids.length} offen`}</i></div>
-          ${inline ? bar() : ''}<button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin || d.auto_everyone ? '' : 'disabled'}><s></s>${inline ? 'Auto' : 'Automatik'}${d.enabled ? '' : ' aus'}</button></div>` +
+      const sym = cfg.show_icons === false ? '' : `<div class="orb">${cfg.head_icon || window.shiBild ? spSymHtml(cfg.head_icon || 'shi:rollladen', spStyle(cfg.icon_style), 'hsym', 28) : spWindow(50)}</div>`;
+      const headOpen = spHead(cfg) === 'favs' ? !this._favHid : !this._mini;
+      body = `<div class="head ${headTap ? 'tap' : ''}${inline ? ' inl' : ''}" ${headTap ? `data-hfold role="button" tabindex="0" aria-expanded="${headOpen}"` : ''}>${sym}<div class="ti"><h1>${spEsc(cfg.title)}</h1><i>${moving ? `<b class="go">${moving} ${moving === 1 ? 'Rollladen fährt' : 'Rollläden fahren'} …</b>` : `${open}${inline ? '/' : ' von '}${ids.length} offen`}</i></div>
+          ${inline ? bar() : ''}<button class="auto ${d.enabled ? 'on' : ''}" data-auto ${this._hass.user?.is_admin || d.auto_everyone ? '' : 'disabled'}><s></s>${inline ? 'Auto' : 'Automatik'}${d.enabled ? '' : ' aus'}</button>${headTap ? spTri(headOpen) : ''}</div>` +
         (!ids.length ? '<p class="empty">Noch keine Fenster. Karte bearbeiten und unter "Fenster" auswählen.</p>' : mini ? global : (this._favsHidden() ? global : above + favTop + closedFavs) +
-          `<button class="fold" data-fold aria-expanded="${this._open}"><span></span>Einzelne Fenster ${spIcon(this._open ? 'up' : 'down', 16)}<span></span></button>` +
+          `<button class="fold" data-fold aria-expanded="${this._open}">Einzelne Fenster<span></span>${spTri(this._open)}</button>` +
           (this._open ? (flowOn ? flow(floors.map((f) => [f, idsOf(f, false), false])) : floors.map((f) => section(f, false)).join('')) : ''));
       this._floors = floors;
     }
@@ -765,11 +847,11 @@ class ShutterPlanCard extends HTMLElement {
     if (this._popup && d?.covers[this._popup]) {
       const id = this._popup;
       const ex = !!cfg.popup_extras;
-      popup = `<div class="veil" data-close><div class="pop${ex ? ' ex' : ''}"><div class="ph"><b>${spEsc(spName(this._hass, id))}</b><button class="x" data-x aria-label="schließen">&times;</button></div>
+      popup = `<div class="veil" data-close><div class="pop${ex ? ' ex' : ''}"><div class="ph"><b>${spEsc(spName(this._hass, id))}</b><button class="x" data-x aria-label="Schließen" title="Schließen">&times;</button></div>
         <div class="big">${spWindow(this._pos(id), spType(cfg, id, spName(this._hass, id)))}</div><div class="pc">${this._pos(id)} %</div>${this._popContact(d.covers[id])}${this._controls(id, 'both')}${ex ? this._extras(id) : ''}</div>${this._xw ? this._wheelPanel() : ''}</div>`;
     }
-    root.innerHTML = `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)};--hla:${Math.round(0.44 * str)}%;--hlb:${Math.round(0.1 * str)}%;--hlc:${Math.min(100, Math.round(1.5 * str))}%">
-      ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}</ha-card>${popup ? `<div class="${dark ? 'dk' : 'lt'}">${popup}</div>` : ''}`;
+    spPatch(root, `<style>${SP_CSS}</style><ha-card class="${dark ? 'dk' : 'lt'}${d && this._twoLines(Object.keys(d.covers), cols) ? ' nl2' : ''}" style="--cols:${cols};--hl:${spColor(cfg.highlight_color)};--hla:${Math.round(0.44 * str)}%;--hlb:${Math.round(0.1 * str)}%;--hlc:${Math.min(100, Math.round(1.5 * str))}%">
+      ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}</ha-card>${popup ? `<div class="${dark ? 'dk' : 'lt'}">${popup}</div>` : ''}`, cfg.controls === 'both');
     const pop = root.querySelector('.pop');
     if (pop && keepScroll) pop.scrollTop = keepScroll;
     if (this._xw) this._xw.live = true;
@@ -893,13 +975,14 @@ class ShutterPlanCard extends HTMLElement {
   }
 
   _bind() {
-    const all = (sel, ev, fn) => this.shadowRoot.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, (e) => fn(el, e)));
+    const all = (sel, ev, fn) => spOn(this.shadowRoot, sel, ev, fn);
     const fail = (e) => { this._error = e.message || e.code; this._render(); };
     this._guard();
-    const both = this._config.controls === 'both';
-    this.shadowRoot.querySelectorAll('input.sl').forEach((el) => (both && el.closest('.tile.tight') ? spUpright(el) : spSwipe(el)));
+    this.shadowRoot.querySelectorAll('.vs').forEach(spUpright);
+    this.shadowRoot.querySelectorAll('.swipe').forEach(spSwipe);
     all('input.sl', 'cancel', () => { this._dragging = false; });
     all('[data-fold]', 'click', () => this._toggleOpen());
+    all('[data-hfold]', 'keydown', (el, e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this._toggleMini(); } });
     all('[data-hfold]', 'click', (el, e) => { if (e.target.closest('button')) return; this._toggleMini(); });
     all('[data-ffold]', 'click', (el, e) => {
       if (e.target.closest('button, input, .swipe, .vs')) return;
@@ -998,73 +1081,74 @@ class ShutterPlanCard extends HTMLElement {
 }
 
 const SP_CSS = `
-.dk{--fg:#fff;--mut:#a9b4c6;--tile:linear-gradient(165deg,#ffffff14,#ffffff07);--edge:#ffffff14;--seg:#ffffff12;--ic:#fff;--bg:#15171d}
-.lt{--fg:#17202e;--mut:#6b778a;--tile:#fff;--edge:#e6eaf2;--seg:#eef1f7;--ic:#2b5f8f;--bg:#f6f7fb}
-ha-card{display:block;padding:14px;border:0;border-radius:26px;color:var(--fg);overflow:hidden}
-ha-card.dk{background:radial-gradient(90% 40% at 0% 0%,#5B9BD54d,transparent 70%),radial-gradient(70% 35% at 100% 100%,#CCCCFF1f,transparent 70%),#15171d;box-shadow:inset 0 0 0 1px #ffffff12}
-ha-card.lt{background:linear-gradient(170deg,#e4f1fd,#f6f7fb 45%)}
+.dk,.lt{--fg:var(--primary-text-color);--mut:var(--secondary-text-color);--bg:var(--card-background-color,#1c1c1c);--soft:var(--secondary-background-color,#EDEDED);--tile:var(--soft)}
+.dk{--edge:#ffffff12;--seg:#ffffff14;--track:#ffffff30;--ic:var(--primary-text-color);--hlr:var(--hl);--go:#5B9BD5}
+.lt{--edge:#00000014;--seg:#0000000f;--track:#00000033;--ic:#2b5f8f;--hlr:color-mix(in srgb,var(--hl) 68%,#000);--go:#2F6FA8}
+ha-card{display:block;padding:12px 14px;color:var(--fg);overflow:hidden}
+.tri{flex:none;color:var(--mut)}
 button{border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px}
 button:disabled{opacity:.4;cursor:default}
-.head{display:flex;align-items:center;gap:8px}.head .ti{flex:1;min-width:0}.head .seg.mini{flex:none;width:auto;margin:0;gap:2px}.head .seg.mini button{width:42px;height:42px;min-width:0;padding:0}.head .seg.mini svg{width:22px;height:22px}.orb{width:48px;height:48px;border-radius:16px;background:linear-gradient(145deg,#9AC1E455,#5B9BD522);display:flex;align-items:center;justify-content:center}
-.orb .win{width:34px}.ti{flex:1;min-width:0}h1{margin:0;font-size:18px;line-height:1.2;font-weight:700;letter-spacing:-.3px}i{font-style:normal;font-size:11px;color:var(--mut)}
-.auto{border-radius:20px;padding:7px 12px;font-size:12px;font-weight:600;background:var(--seg);color:var(--mut)}.auto s{width:7px;height:7px;border-radius:7px;background:currentColor}
+.head{display:flex;align-items:center;gap:8px;box-sizing:border-box;min-height:52px;padding:5px 8px 5px 7px;border-radius:14px;background:var(--soft)}.head .tri{margin-left:-4px}.head:focus-visible{outline:2px solid #5B9BD5;outline-offset:1px}.head .ti{flex:1;min-width:0}.head .seg.mini{flex:none;width:auto;margin:0;gap:0;background:none}.head .seg.mini button{width:38px;height:42px;min-width:0;padding:0}.head .seg.mini svg{width:22px;height:22px}.orb{flex:none;width:42px;height:42px;color:#5B9BD5;display:flex;align-items:center;justify-content:center}
+.orb .win{width:34px}.orb .hsym{width:42px;height:42px;object-fit:contain;display:flex;align-items:center;justify-content:center}.head.inl{gap:5px}.head.inl .auto{padding:9px 9px;font-size:11.5px}.ti{flex:1;min-width:0}h1{margin:0;font-size:16px;line-height:1.25;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}i{font-style:normal;font-size:12px;color:var(--mut)}.ti i{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.auto{flex:none;position:relative;border-radius:20px;padding:9px 12px;font-size:12px;font-weight:600;background:var(--seg);color:var(--mut)}.auto s{width:7px;height:7px;border-radius:7px;background:currentColor}
 .dk .auto.on{background:#C6E0B42e;color:#C6E0B4}.lt .auto.on{background:#C6E0B4;color:#17301a}.auto:disabled{opacity:1}
-.all,.floor{display:flex;gap:8px;margin-top:12px;align-items:center}.all button{flex:1;height:50px;border-radius:16px;font-size:14px;font-weight:600}
-.up{background:linear-gradient(135deg,#9AC1E4,#5B9BD5);color:#000;box-shadow:0 6px 16px #5B9BD533}.dn{background:var(--seg);color:var(--ic)}
+.all,.floor{display:flex;gap:8px;margin-top:12px;align-items:center}.all button{flex:1;height:48px;border-radius:14px;font-size:14px;font-weight:600}
+.up{background:linear-gradient(135deg,#9AC1E4,#5B9BD5);color:#000}.dn{background:var(--soft);color:var(--ic)}.lt .dn{background:#5B9BD53d;color:#1d4a73}
 .floor span{flex:1;font-size:13px;font-weight:600}.floor button{width:68px;height:40px;border-radius:14px}
-.fold{width:100%;margin-top:12px;color:var(--mut);font-size:12px;font-weight:600;gap:6px}.fold span{flex:1;height:1px;background:linear-gradient(90deg,transparent,#8888884d,transparent)}
-.fl{margin:12px -7px 0;padding:4px 6px 6px;border-radius:22px;background:#8497B014;box-shadow:inset 0 0 0 1px var(--edge)}
-.fb{display:flex;align-items:center;gap:8px;padding:0 2px 4px 8px}.fb.busy h2{color:#5B9BD5}
-h2{font-size:12px;margin:0;font-weight:700;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:96px;flex:none;background:none;color:var(--mut)}.fb .seg button{height:30px}.fb .sl{flex:1;min-width:40px;height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),#8888884d calc(100% - var(--p)))}
+.fold{width:100%;min-height:40px;margin-top:6px;padding:0 8px 0 0;color:var(--fg);font-size:13px;font-weight:600;gap:10px}.fold span{flex:1;height:1px;background:var(--edge)}
+.fl{margin:10px -7px 0;padding:4px 6px 6px;border-radius:16px;background:#8497B014;box-shadow:inset 0 0 0 1px var(--edge)}
+.fb{display:flex;align-items:center;gap:8px;padding:0 2px 4px 8px}.fb.busy h2{color:var(--go)}
+h2{font-size:13px;margin:0;font-weight:600;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fb .gap{flex:1}.fb .seg{margin:0;width:96px;flex:none;background:none;color:var(--mut)}.fb .seg button{height:36px}.fb .sl{flex:1;min-width:40px;height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),var(--track) calc(100% - var(--p)))}
 .grid{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin-top:8px}.fb+.grid{margin-top:0}
-.tile{position:relative;box-sizing:border-box;width:calc((100% - (var(--cols) - 1) * 7px) / var(--cols));min-width:0;border-radius:18px;padding:6px 5px 5px;text-align:center;background:var(--tile);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px #0000001f}
-.tile.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) var(--hla,22%),transparent),color-mix(in srgb,var(--hl) var(--hlb,5%),transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hl) var(--hlc,75%),transparent)}
+.tile{position:relative;box-sizing:border-box;width:calc((100% - (var(--cols) - 1) * 7px) / var(--cols));min-width:0;border-radius:12px;padding:6px 5px 5px;text-align:center;background:var(--tile);box-shadow:inset 0 0 0 1px var(--edge)}
+.tile.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) var(--hla,22%),transparent),color-mix(in srgb,var(--hl) var(--hlb,5%),transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hlr) var(--hlc,75%),transparent)}
 .head.tap,.fb[data-ffold]{cursor:pointer}.chev{display:flex;flex:none;color:var(--mut)}.favs .grid{margin-top:10px}
 .star{position:absolute;left:3px;top:3px;z-index:1;width:22px;height:22px;color:var(--mut)}.star.on{color:#FFC20D}.star:not(.on) path{fill:none}.star:disabled{opacity:1;cursor:default}
-.stack{display:flex;flex-direction:column;gap:6px;margin-top:10px}.stack .fb{padding:4px 4px 4px 12px;border-radius:16px;background:var(--seg)}.stack h2{min-width:30%}
+.stack{display:flex;flex-direction:column;gap:6px;margin-top:10px}.stack .fb{padding:4px 4px 4px 12px;border-radius:12px;background:var(--soft)}.stack h2{min-width:30%}
 button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}button.armed{background:#FFC20D!important;color:#000!important}
 button.holding{animation:sp-hold .6s linear forwards}@keyframes sp-hold{from{box-shadow:inset 0 0 0 0 #5B9BD5}to{box-shadow:inset 0 -48px 0 0 #5B9BD5aa}}
 .pic{width:100%;height:66px}.pic .win{width:50px;height:65px}
 mark{position:absolute;right:5px;top:5px;display:flex;gap:2px;align-items:center;border-radius:8px;padding:1px 5px;font-size:9px;font-weight:700;color:#222;box-shadow:0 2px 6px #0003;pointer-events:none}
 mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;padding:2px 3px}
-.nm{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pc{font-size:10px;color:var(--mut);white-space:nowrap}
-.seg{display:flex;margin-top:5px;background:var(--seg);border-radius:12px;color:var(--ic)}.seg button{flex:1;height:34px;min-width:0}
-.ctl{display:contents}.tile.tight .ctl{display:flex;gap:2px;align-items:stretch;justify-content:center;width:100%;margin-top:4px}.tile.tight .ctl .seg{flex:1;min-width:0;margin:0}
-.vs input{display:none!important}.vs{user-select:none;-webkit-user-select:none;position:relative;flex:1;min-width:0;min-height:96px;touch-action:pan-y}.vs .tr{position:absolute;top:11px;bottom:11px;left:50%;width:8px;margin-left:-4px;border-radius:8px;background:var(--seg)}
+.nm{display:flex;align-items:center;justify-content:center;font-size:10.5px;line-height:12px;font-weight:600}.nm span,.fr .fn span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word;hyphens:auto;min-width:0;max-width:100%}.nl2 .nm{min-height:24px}.pc{font-size:10px;color:var(--mut);white-space:nowrap}
+.seg{display:flex;margin-top:5px;background:var(--seg);border-radius:12px;color:var(--ic)}.seg button{position:relative;flex:1;height:36px;min-width:0}.tile .seg{margin-left:-3px;margin-right:-3px}.tile .seg button::after{content:"";position:absolute;inset:-4px 0 -5px}
+.ctl{display:contents}.tile.tight .ctl{display:flex;gap:2px;align-items:stretch;justify-content:center;width:100%;margin-top:4px}.tile.tight .ctl .seg{flex:1;min-width:0;margin:0}.tile.tight .seg button::after{inset:0}
+.vs input{display:none!important}.vs{user-select:none;-webkit-user-select:none;position:relative;flex:1;min-width:0;min-height:96px;touch-action:pan-y}.vs .tr{position:absolute;top:11px;bottom:11px;left:50%;width:8px;margin-left:-4px;border-radius:8px;background:var(--track)}
 .vs i{position:absolute;left:0;right:0;top:0;height:calc(100% - var(--v));border-radius:8px;background:#5B9BD5}.vs b{position:absolute;left:50%;bottom:var(--v);width:20px;height:20px;margin:0 0 -10px -10px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008;touch-action:none;cursor:grab}.vs.on b{box-shadow:0 0 0 5px #5B9BD580}
 .frs{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.fl .frs,.favs .frs{margin-top:6px}.fb+.frs{margin-top:0}
-.fr{container-type:inline-size;position:relative;box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;height:40px;padding:0 4px 0 12px;border-radius:16px;background:var(--seg);width:calc((100% - (var(--n,1) - 1) * 6px) / var(--n,1))}
+.fr{container-type:inline-size;position:relative;box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;height:40px;padding:0 4px 0 12px;border-radius:12px;background:var(--soft);width:calc((100% - (var(--n,1) - 1) * 6px) / var(--n,1))}
 .flow .fr{width:auto;z-index:1;margin:0 calc(var(--g,14px) / 2)}
-.fr .fn{display:block;flex:1 1 0;min-width:0;height:100%;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:12px;font-weight:700;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.fr .fn{display:block;flex:1 1 0;min-width:0;height:100%;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:12px;font-weight:700;text-align:left;line-height:14px;overflow:hidden;cursor:pointer}
 .fr.b .fn{flex:0 1 38%}.fr.s .fn{flex:0 1 44%}
-.fr .st{flex:none;min-width:34px;text-align:right;font-size:10px;color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}.fr .st .go{color:#5B9BD5}.fr .st .sh,.fr .gg{display:none}
-.fr .gg{height:6px;margin-top:3px;border-radius:3px;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),#8888884d calc(100% - var(--p)))}
-.fr .swipe{flex:1 1 0;min-width:36px;padding:8px 0}.fr .sl{height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),#8888884d calc(100% - var(--p)))}
+.fr .st{flex:none;min-width:34px;text-align:right;font-size:10px;color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}.fr .st .go{color:var(--go)}.fr .st .sh,.fr .gg{display:none}
+.fr .gg{height:6px;margin-top:3px;border-radius:3px;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),var(--track) calc(100% - var(--p)))}
+.fr .swipe{flex:1 1 0;min-width:36px;padding:8px 0}.fr .sl{height:8px;border-radius:4px;margin:0;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),var(--track) calc(100% - var(--p)))}
 .fr .seg{margin:0;width:90px;flex:none;background:none;color:var(--mut)}.fr .seg button{height:32px}
 .fr .star{position:static;flex:none;width:18px;height:18px;margin-left:-6px}
 @container (max-width:199px){.fr .star{width:14px;margin-left:-4px}}
-.fr.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) var(--hla,22%),transparent),color-mix(in srgb,var(--hl) var(--hlb,5%),transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hl) var(--hlc,75%),transparent)}
+.fr.hl{background:linear-gradient(165deg,color-mix(in srgb,var(--hl) var(--hla,22%),transparent),color-mix(in srgb,var(--hl) var(--hlb,5%),transparent));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hlr) var(--hlc,75%),transparent)}
 .fr.mv{animation:sp-pulse 1.2s ease-in-out infinite}
 .cs u{text-decoration:none}.cs .sw2{display:none}
 @container (max-width:259px){.cs{gap:1px;font-size:9px}.cs svg{width:8px;height:8px;flex:none}.cs .lw{display:none}.cs .sw2{display:inline}.fr.b .swipe,.fr.b .sl,.fr .st .lt{display:none}.fr .st .sh{display:inline}.fr.b .fn{flex:1 1 0}.fr .st{min-width:0;font-size:9.5px}
 .fr.b{gap:3px}.fr.b .st{width:26px;min-width:26px;display:flex;flex-direction:column;align-items:stretch;text-align:center;font-size:9.5px}.fr.b .st .sh,.fr.b .st .go{line-height:12px}.fr.b .gg{display:block}}
-@container (max-width:199px){.fr{padding-left:9px;gap:3px}.fr .fn{font-size:11.5px}.fr .seg{width:72px}.fr .seg button{height:30px}.fr.s .fn{flex-basis:50%}.fr.b{gap:2px}.fr.b .seg{width:68px}}
+@container (max-width:199px){.fr{padding-left:9px;gap:3px}.fr .fn{font-size:11px;line-height:12px}.fr .fn span{-webkit-line-clamp:3}.fr .cs{line-height:11px}.fr .seg{width:72px}.fr .seg button{height:30px}.fr.s .fn{flex-basis:50%}.fr.b{gap:2px}.fr.b .seg{width:68px}}
 .grid.tg{gap:4px}.tile.tight{padding-left:2px;padding-right:2px;min-width:0}.tile.tight .seg{flex-direction:column;display:flex}.tile.tight .nm,.tile.tight .pc{font-size:10px}.tile.tight mark{font-size:8px;padding:1px 3px}.fl.tint{background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent)}
 .swipe{position:relative;display:block;touch-action:pan-y;cursor:pointer}
 .bub{display:none;position:absolute;bottom:calc(100% + 14px);transform:translateX(-50%);z-index:5;padding:3px 9px;border-radius:10px;background:#5B9BD5;color:#000;font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;box-shadow:0 4px 12px #0006;pointer-events:none}
 .on>.bub{display:block}.off>.bub{background:#FF9999}.off .sl{opacity:.45}
 .vs>.bub{top:auto;bottom:calc(11px + (100% - 22px) * var(--vn) / 100);left:auto;right:calc(50% + 16px);transform:translateY(50%)}.fb .swipe{flex:1;min-width:40px;padding:8px 0}
-.sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),var(--seg) calc(100% - var(--p)))}
+.sl{-webkit-appearance:none;appearance:none;display:block;width:100%;height:16px;margin:6px 0 0;border-radius:8px;cursor:pointer;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),var(--track) calc(100% - var(--p)))}
 .sl::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:20px;border-radius:6px;background:#fff;box-shadow:0 0 4px #0008}
 .sl::-moz-range-thumb{width:14px;height:20px;border:0;border-radius:6px;background:#fff;box-shadow:0 0 4px #0008}
-.veil{position:fixed;inset:0;z-index:10;background:#0009;display:flex;align-items:center;justify-content:center;color:var(--fg)}
-.pop{width:min(230px,72vw);border-radius:22px;padding:12px;box-shadow:0 14px 40px #000a;background:var(--bg);text-align:center}.ph{display:flex;justify-content:space-between;align-items:center}.x{font-size:26px;width:32px}
+.veil{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;color:var(--fg)}
+.pop{box-sizing:border-box;width:min(94vw,460px);max-height:88vh;overflow-y:auto;border-radius:16px;padding:12px 14px 14px;background:var(--bg);text-align:center}.ph{display:flex;justify-content:space-between;align-items:center}.ph b{font-size:16px;font-weight:500;text-align:left}.x{font-size:28px;line-height:1;width:36px;height:36px;margin-right:-4px}
 .big .win{width:84px;height:109px}.pop .sl{height:22px;border-radius:11px;margin-top:10px}.pop .sl::-webkit-slider-thumb{height:26px;width:16px}.pop .seg{margin-top:10px}.pop .seg button{height:40px}
-.go{color:#5B9BD5;font-weight:700}button:active:not(:disabled){transform:scale(.94);filter:brightness(1.25)}
+.go{color:var(--go);font-weight:700}button:active:not(:disabled){transform:scale(.94);filter:brightness(1.25)}
 .tile.mv{animation:sp-pulse 1.2s ease-in-out infinite}@keyframes sp-pulse{0%,100%{box-shadow:0 0 0 1px #5B9BD566}50%{box-shadow:0 0 0 3px #5B9BD5}}
-.dk{--warn:#EF8D4B}.lt{--warn:#A8501A}.pic{position:relative}.cc{display:inline-flex;align-items:center;justify-content:center;gap:2px;box-sizing:border-box;border-radius:7px;padding:1px 6px;font-size:9px;line-height:12px;font-weight:700;color:#222;white-space:nowrap;box-shadow:0 1px 4px #0005}.pic .cc{position:absolute;left:50%;bottom:0;transform:translateX(-50%);max-width:100%}.tight .cc{padding:1px 4px;font-size:8.5px}
+.dk{--warn:#EF8D4B}.lt{--warn:#A8501A}.lt .fp{stroke:color-mix(in srgb,var(--t) 70%,#000 25%)}.pic{position:relative}.cc{display:inline-flex;align-items:center;justify-content:center;gap:2px;box-sizing:border-box;border-radius:7px;padding:1px 6px;font-size:9px;line-height:12px;font-weight:700;color:#222;white-space:nowrap;box-shadow:0 1px 4px #0005}.pic .cc{position:absolute;left:50%;bottom:0;transform:translateX(-50%);max-width:100%}.tight .cc{padding:1px 4px;font-size:8.5px}
 .cc.shut{background:#C6E0B4}.cc.open{background:#EF8D4B}.cc.tilt{background:#FFE8A2}.cc.none{background:#D9D9D9}.cs{display:flex;align-items:center;gap:3px;font-size:9.5px;line-height:12px;font-weight:600;color:var(--mut)}.cs.open,.cs.tilt,.cs.none{color:var(--warn)}
-.fr .fn.two{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:0}.fr .fn.two span{max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:15px}
+.fr .fn.two{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:0}.fr .fn.two span{-webkit-line-clamp:1;line-height:15px}
+@container (max-width:199px){.fr .fn.two span{-webkit-line-clamp:2;line-height:12px}}
 .tile .pc{height:12px;line-height:12px}.gl{min-height:52px;margin-top:6px;font-size:11px;line-height:1.35;text-align:center}.gl .cc{font-size:11px;line-height:16px;padding:1px 9px;border-radius:9px}.gl p{margin:4px 0 0;color:var(--mut)}.seg button.lock{opacity:.3}
 .empty,.err{font-size:13px;color:var(--mut)}.err{color:var(--error-color,#c00)}
 .flow{position:relative;display:grid;grid-template-columns:repeat(60,minmax(0,1fr));column-gap:0;row-gap:28px;margin:24px calc(var(--g,14px) / -2) 0}
@@ -1072,11 +1156,11 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .ff{position:relative;z-index:0;margin:-4px calc(var(--g,14px) / 2 - 4px)}
 .fsvg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:0}
 .fp{fill:color-mix(in srgb,var(--t) 14%,transparent);stroke:color-mix(in srgb,var(--t) 55%,transparent);stroke-width:1}
-.lg{position:absolute;left:12px;top:-15px;z-index:2;max-width:calc(100% - 24px);display:flex;align-items:center;gap:4px;box-sizing:border-box;height:19px;padding:0 9px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dk .lg{background:color-mix(in srgb,var(--t) 38%,#15171d);color:#fff}.lt .lg{background:color-mix(in srgb,var(--t) 75%,#fff);color:#17202e}
-.lg.again{opacity:.65;font-weight:600}.lg[data-ffold]{cursor:pointer}
+.lg{position:absolute;left:12px;top:-15px;z-index:2;max-width:calc(100% - 24px);display:flex;align-items:center;gap:1px;box-sizing:border-box;height:19px;padding:0 9px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dk .lg{background:color-mix(in srgb,var(--t) 38%,var(--bg));color:var(--fg)}.lt .lg{background:color-mix(in srgb,var(--t) 75%,var(--bg));color:var(--fg)}
+.lg.again{opacity:.65;font-weight:600}.lg[data-ffold]{cursor:pointer;padding-right:2px}.lg[data-ffold]::after{content:"";position:absolute;inset:-10px}
 .ff.only.bar{z-index:1}.ff.only.bar .fb{padding:6px 4px 6px 12px}.ff.only{align-self:start;margin:0 calc(var(--g,14px) / 2)}.ff.only .lg{position:static;height:34px;max-width:none;background:none!important;border-radius:20px;padding:0 10px;justify-content:center}
-.pop.ex{width:min(340px,94vw);max-height:88vh;overflow-y:auto;text-align:left;overscroll-behavior:contain}.pop.ex .big{display:flex;justify-content:center}.pop.ex .big .win{width:64px;height:84px}.pop.ex .pc{text-align:center}
+.pop.ex{text-align:left;overscroll-behavior:contain}.pop.ex .big{display:flex;justify-content:center}.pop.ex .big .win{width:64px;height:84px}.pop.ex .pc{text-align:center}
 .xt em{display:block;font-style:normal;font-size:11px;color:var(--mut);margin:12px 0 4px}.xt em:first-child,.xt em.sec{margin-top:14px;font-weight:700;letter-spacing:.2px}.xt em.sec{margin-top:18px;padding-top:14px;border-top:1px solid var(--edge)}
 .chips.c5{gap:3px}.chips.c5 button{font-size:11.5px;padding:8px 1px;line-height:1.15}
 .chips{display:flex;gap:4px}.chips button{flex:1;min-width:0;padding:8px 2px;font-size:12px;border-radius:12px;background:var(--seg)}.chips button.sel{background:#5B9BD5;color:#000;font-weight:600}
@@ -1085,7 +1169,7 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 .xs{display:flex;align-items:center;gap:10px;padding:14px 0 2px;cursor:pointer}.xs span{flex:1;font-size:12.5px}.xs input{position:absolute;opacity:0;width:0;height:0}
 .xs b{width:38px;height:22px;border-radius:22px;background:#80808066;position:relative;flex:none}.xs b::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:16px;background:#fff;transition:left .15s}
 .xs input:checked+b{background:#5B9BD5}.xs input:checked+b::after{left:19px}.xs input:focus-visible+b{outline:2px solid #5B9BD5;outline-offset:2px}
-.wp{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;box-sizing:border-box;width:min(260px,86vw);border-radius:22px;padding:12px;background:var(--bg);box-shadow:0 14px 40px #000c,0 0 0 1px var(--edge);text-align:center}
+.wp{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;box-sizing:border-box;width:min(260px,86vw);border-radius:16px;padding:12px;background:var(--bg);box-shadow:0 14px 40px #000c,0 0 0 1px var(--edge);text-align:center}
 .xtime strong{font-size:24px;font-variant-numeric:tabular-nums;color:var(--ic)}
 .wheels{position:relative;display:flex;justify-content:center;align-items:center;gap:6px;margin-top:4px}.wheels>b{font-size:20px}
 .wheels::before{content:"";position:absolute;left:12%;right:12%;top:72px;height:36px;border-radius:12px;background:#5B9BD5;opacity:.28;pointer-events:none}
@@ -1175,7 +1259,7 @@ class ShutterPlanCardEditor extends HTMLElement {
   _clock(key, value, label) {
     const open = this._pick === key;
     const shown = open ? this._wheel : value;
-    const wheel = (part) => `<div class="wheel" data-wheel="${part}" aria-label="${part ? 'Minute' : 'Stunde'}"></div>`;
+    const wheel = (part) => `<div class="wheel" data-keep="${key}" data-wheel="${part}" aria-label="${part ? 'Minute' : 'Stunde'}"></div>`;
     const evening = key.startsWith('e|');
     return `<div class="clock"><button class="face" data-pick="${key}" data-value="${value}" aria-expanded="${open}"><span>${label}</span><strong>${shown}</strong></button>
       ${open ? `<div class="wheels">${wheel(0)}<b>:</b>${wheel(1)}</div><button class="done" data-done="${key}">Fertig</button>` : ''}
@@ -1183,6 +1267,7 @@ class ShutterPlanCardEditor extends HTMLElement {
   }
   _wheels() {
     this.shadowRoot.querySelectorAll('[data-wheel]').forEach((el) => {
+      if (el.firstChild) return;
       const part = Number(el.dataset.wheel);
       spWheel(el, part ? 60 : 24, Number(this._wheel.split(':')[part]), (n) => {
         const time = this._wheel.split(':');
@@ -1233,13 +1318,15 @@ class ShutterPlanCardEditor extends HTMLElement {
     const hl = !!c.favorite || (this._config.highlight || []).includes(id);
     return `<div class="card ${open ? 'open' : ''} ${hl ? 'hl' : ''}" data-row="${id}"><div class="line">
         <button class="grip" data-grip="${id}" aria-label="${spEsc(name)} verschieben">&#8801;</button>
-        <button class="main" data-sel="${id}" aria-expanded="${open}">${spWindow(60, spType(this._config, id, name))}<span><strong>${spEsc(name)}</strong><small>${this._summary(c)}</small></span>${spIcon(open ? 'up' : 'down', 18)}</button></div>
+        <button class="main" data-sel="${id}" aria-expanded="${open}">${spWindow(60, spType(this._config, id, name))}<span><strong>${spEsc(name)}</strong><small>${this._summary(c)}</small></span>${spTri(open)}</button></div>
       ${open ? `<div class="body"><em>Morgens</em>${this._chips(`data-morning="${id}"`, spMorning(c), [['auto', 'Auto'], ['time', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
         ${spMorning(c) === 'time' ? this._clock(`m|${id}`, c.morning_time || '07:00', 'Öffnet um') : ''}
         ${spMorning(c) === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.morning_position ?? 50}" class="pos" dir="rtl" style="--p:${c.morning_position ?? 50}%" data-mpos="${id}" aria-label="Öffnet bis">${this._pv('m', id, c.morning_position ?? 50, 'Öffnet bis')}</div>${this._pvPanel('m', id)}` : ''}
         <em>Abends</em>${this._chips(`data-mode="${id}"`, c.evening, [['close', 'Auto'], ['midnight', 'Uhrzeit'], ['position', 'Teilweise'], ['manual', 'Manuell']])}
         ${c.evening === 'midnight' ? this._clock(`e|${id}`, c.time || '00:00', 'Schließt um') : ''}
         ${c.evening === 'position' ? `<div class="range"><input type="range" min="0" max="100" value="${c.position ?? 20}" class="pos" dir="rtl" style="--p:${c.position ?? 20}%" data-pos="${id}" aria-label="Schließt bis">${this._pv('p', id, c.position ?? 20, 'Schließt bis')}</div>${this._pvPanel('p', id)}` : ''}
+        <em>Kurzname auf der Karte <button class="info" data-shinfo aria-label="Erklärung" aria-expanded="${!!this._shinfo}">i</button></em>${this._shinfo ? '<p class="help">Steht nur am Fenster auf der Karte, das Popup zeigt den Namen. Ein senkrechter Strich | setzt den Zeilenumbruch selbst: Arbeits|zimmer ergibt Arbeits- und zimmer, Kleines|Fenster zwei Zeilen ohne Bindestrich.</p>' : ''}
+        <div class="tf"><input type="text" data-short="${id}" value="${spEsc(this._config.short?.[id] || '')}" placeholder="${spEsc(name)}"><button class="clr" data-clr aria-label="Leeren">&times;</button></div>
         ${this._floorChips(id)}
         <em class="sec">Bei Alle- und Etagentasten</em>${this._chips(`data-skip="${id}"`, spSkip(c), SP_SKIPS).replace('class="chips"', 'class="chips c5"')}
         ${this._contact(id, c)}
@@ -1256,14 +1343,14 @@ class ShutterPlanCardEditor extends HTMLElement {
     const label = (n) => spEsc(n.replace('mobile_app_', '').replace(/_/g, ' '));
     return `<em class="sec">Tür- oder Fensterkontakt <button class="info" data-cinfo aria-label="Erklärung" aria-expanded="${!!this._cinfo}">i</button></em>
       ${this._cinfo ? '<p class="help">Die Stellung des Kontakts erscheint am Fenster und im Popup.<br><b>Fliegengitter-Modus:</b> Für Fliegengittertüren und alles andere, was dem Rollladen im Weg stehen kann. Das Fenster fährt nur herunter, solange der Kontakt geschlossen meldet. Hoch geht immer. Öffnet sich der Kontakt beim Schließen, stoppt der Rollladen.<br><b>Kontakt nicht erreichbar oder Batterie schwach:</b> Herunter geht nur noch mit den Tasten und dem Slider dieses Fensters, nicht mit Automatik, Alle- und Etagentasten.<br><b>Wandtaster und andere Apps</b> laufen an der Prüfung vorbei; dort wird bei offenem Kontakt sofort gestoppt.<br><b>Meldungen</b> gelten für alle Fenster im Fliegengitter-Modus. Ohne Auswahl erscheinen sie in Home Assistant.</p>' : ''}
-      ${customElements.get('ha-selector') ? `<div data-contact="${id}"></div>` : `<input type="text" data-contacttext="${id}" placeholder="binary_sensor. …" value="${spEsc(c.contact || '')}">`}
+      ${customElements.get('ha-selector') ? `<div data-contact="${id}" data-keep="${id}"></div>` : `<input type="text" data-contacttext="${id}" placeholder="binary_sensor. …" value="${spEsc(c.contact || '')}">`}
       ${c.contact ? this._switch(`data-lock="${id}"`, spLocks(c), 'Fliegengitter-Modus (Runter sperren, wenn offen)') : ''}
       ${spLocks(c) && phones.length ? `<div class="sub"><em>Meldungen an</em>${phones.map((n) => this._switch(`data-notify="${n}"`, on.includes(n), label(n))).join('')}</div>` : ''}`;
   }
 
   /* Search all cover entities, including groups and ones that were not detected. */
   _adder() {
-    if (customElements.get('ha-selector')) return '<h3>Entität hinzufügen</h3><div data-picker></div><p>Zur Auswahl stehen alle Entitäten vom Typ "cover".</p>';
+    if (customElements.get('ha-selector')) return '<h3>Entität hinzufügen</h3><div data-picker data-keep="add"></div><p>Zur Auswahl stehen alle Entitäten vom Typ "cover".</p>';
     const list = Object.keys(this._hass.states).filter((id) => id.startsWith('cover.') && !this._data.covers[id]).sort((a, b) => spName(this._hass, a).localeCompare(spName(this._hass, b)));
     return `<button class="add" data-adding aria-expanded="${!!this._adding}">+ Entität hinzufügen</button>` + (this._adding
       ? `<input type="text" data-search placeholder="Name oder Entitäts-ID suchen" value="${spEsc(this._query || '')}"><div class="pick">${list.map((id) => `<button data-add="${id}" data-text="${spEsc(`${spName(this._hass, id)} ${id}`.toLowerCase())}"><strong>${spEsc(spName(this._hass, id))}</strong><small>${spEsc(id)}${this._hass.states[id].attributes.entity_id ? ' · Gruppe' : ''}</small></button>`).join('')}</div>
@@ -1307,10 +1394,19 @@ class ShutterPlanCardEditor extends HTMLElement {
       `<div class="card pad">${list.map((id) => this._switch(`data-person="${id}"`, this._data.persons.includes(id), spEsc(spName(this._hass, id)))).join('')}</div>`;
   }
 
+  /* Symbols of the Smart-Home-Icons: one tab per style, the choice sets symbol and style. */
+  _symbols(c, tf) {
+    const style = spStyle(c.icon_style), tab = this._symTab || style, icon = c.head_icon || '';
+    const names = !window.shiBilder ? [] : tab === 'linie' ? [...new Set([...window.shiBilder('3d-frei'), ...window.shiBilder('icon-frei')])].sort() : window.shiBilder(tab);
+    return `<div class="stabs">${SP_STYLES.map(([v, t]) => `<button data-symtab="${v}" class="${tab === v ? 'sel' : ''}">${t}</button>`).join('')}</div>
+      <div class="syms"><button data-sympick="" data-st="${tab}" class="auto${!icon && tab === style ? ' sel' : ''}">Standard</button>${names.map((n) => `<button data-sympick="shi:${n}" data-st="${tab}" class="${icon === `shi:${n}` && tab === style ? 'sel' : ''}" title="${n}">${spSymHtml(`shi:${n}`, tab, 'ps', 26)}</button>`).join('')}</div>
+      ${window.shiBild ? '' : '<p>Für die Bildsymbole die Smart-Home-Icons (ab 1.6.0) über den Marketplace installieren.</p>'}<em>Oder Symbol aus Home Assistant, z. B. mdi:window-shutter</em>${tf('data-symtext', icon.startsWith('shi:') ? '' : icon, 'mdi:…')}`;
+  }
+
   _group(key, title, summary, body) {
     this._grp ??= new Set(['karte']);
     const open = this._grp.has(key);
-    return `<div class="card grp"><button class="gh" data-grp="${key}" aria-expanded="${open}"><span><strong>${title}</strong><small>${spEsc(summary)}</small></span>${spIcon(open ? 'up' : 'down', 16)}</button>${open ? `<div class="gb">${body}</div>` : ''}</div>`;
+    return `<div class="card grp"><button class="gh" data-grp="${key}" aria-expanded="${open}"><span><strong>${title}</strong><small>${spEsc(summary)}</small></span>${spTri(open)}</button>${open ? `<div class="gb">${body}</div>` : ''}</div>`;
   }
 
   _view() {
@@ -1319,6 +1415,7 @@ class ShutterPlanCardEditor extends HTMLElement {
     c.safety_auto_mode = c.safety_auto_mode || (c.safety_auto ? 'same' : 'off');
     const pick = (key, label, options) => `<em>${label}</em>${this._chips(`data-cfg="${key}"`, c[key], options)}`;
     const info = (attr, open, text) => `<button class="info" ${attr} aria-label="Erklärung" aria-expanded="${!!open}">i</button>`;
+    const tf = (attr, value, ph = ' ') => `<div class="tf"><input type="text" ${attr} value="${spEsc(value)}" placeholder="${spEsc(ph)}"><button class="clr" data-clr aria-label="Leeren">&times;</button></div>`;
     const floors = this._floorsUsed();
     const gathered = c.floor_place === 'top' || c.floor_flow;
     const buttonsName = { all: 'Alle zusammen', floors: 'Je Stockwerk', inline: 'Kompakt', inline_slider: 'Kompakt + Slider' }[c.buttons];
@@ -1326,11 +1423,13 @@ class ShutterPlanCardEditor extends HTMLElement {
     const favIds = floors.flatMap((f) => f.ids).filter((id) => this._data.covers[id].favorite || (c.highlight || []).includes(id));
     const favCount = favIds.length;
 
-    const karte = `<em>Titel</em><input type="text" data-title value="${spEsc(c.title)}">` +
+    const karte = `<em>Titel</em>${tf('data-title', c.title)}` +
       pick('columns', 'Fenster je Zeile', [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)])) +
       `<em>Kopfzeile antippen ${info('data-stinfo', this._stinfo)}</em>` +
       (this._stinfo ? '<p class="help"><b>Alles darunter:</b> ein Tipp auf die Kopfzeile lässt nur Kopfzeile und Alle-Tasten stehen, der nächste Tipp holt die vorige Ansicht zurück.<br><b>Favoriten:</b> ein Tipp klappt nur den Favoritenbereich auf und zu.<br><b>Nichts:</b> die Kopfzeile reagiert nicht.<br>Der Pfeil bei Einzelne Fenster klappt immer nur die Etagen mit ihren Fenstern. Jedes Gerät merkt sich seine Ansicht.</p>' : '') +
-      this._chips('data-cfg="head_tap"', spHead(c), [['none', 'Nichts'], ['favs', 'Favoriten'], ['all', 'Alles darunter']]);
+      this._chips('data-cfg="head_tap"', spHead(c), [['none', 'Nichts'], ['favs', 'Favoriten'], ['all', 'Alles darunter']]) +
+      this._switch('data-icons', c.show_icons, 'Symbol in der Kopfzeile') +
+      (c.show_icons ? `<button class="colorfold" data-symfold aria-expanded="${!!this._symOpen}"><span>Symbol wählen</span><i class="mini">${spSymHtml(c.head_icon || 'shi:rollladen', spStyle(c.icon_style), 'pv-sym', 24)}</i>${spTri(this._symOpen)}</button>${this._symOpen ? this._symbols(c, tf) : ''}` : '');
 
     const tasten = pick('buttons', 'Tasten oben', [['all', 'Alle zusammen'], ['floors', 'Je Stockwerk'], ['inline', 'Kompakt'], ['inline_slider', 'Kompakt + Slider']]) +
       (c.floor_flow ? '' : pick('floor_place', 'Etagenschalter', [['panel', 'In der Etage'], ['top', 'Oben gesammelt']])) +
@@ -1345,7 +1444,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       (this._pinfo ? '<p class="help">Tippst du ein Fenster an, erscheinen im Popup die Automation-Einstellungen nur für dieses Fenster: Morgens, Abends, Uhrzeit, Teilweise-Wert und Verhalten bei Alle- und Etagentasten sowie Etagen-Slidern (Normal, Nicht hoch, Nicht runter, Nie, Wie Auto – Wie Auto fährt genau wie für die Automation eingestellt). Änderungen gelten sofort. Wer das darf, bestimmt der Schalter Automatik-Schalter unter Zugriff: aus = nur Administratoren, an = alle Benutzer.</p>' : '') +
       this._switch('data-popupex', c.popup_extras, 'Automation-Extras im Popup einstellbar');
 
-    const hervor = `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spIcon(this._colorOpen ? 'up' : 'down', 16)}</button>` +
+    const hervor = `<button class="colorfold" data-colorfold aria-expanded="${!!this._colorOpen}"><span>Farbe der Hervorhebung</span><s style="background:${spColor(c.highlight_color)}"></s>${spTri(this._colorOpen)}</button>` +
       (this._colorOpen ? `<div class="swatches">${[...SP_COLORS, ...SP_COLORS_MORE].map((x) => `<button data-color="${x}" style="background:${x}" class="${spColor(c.highlight_color).toUpperCase() === x ? 'on' : ''}" aria-label="${x}"></button>`).join('')}</div>
       <em>Frei wählen</em><div class="range"><input class="hue" type="range" min="0" max="100" value="12" data-hue aria-label="Farbton"></div>
       <div class="hex"><s style="background:${spColor(c.highlight_color)}"></s><input type="text" data-hex value="${spColor(c.highlight_color)}" maxlength="7" aria-label="Farbcode"></div>` : '') +
@@ -1358,7 +1457,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       const sum = [`${c.floor_cols?.[f.name] || 'Standard'} Fenster je Zeile`, colorName, c.floor_flow && c.floor_right?.[f.name] ? 'rechtsbündig' : '', c.floor_flow && c.floor_lead?.[f.name] ? 'Teilzeile oben' : ''].filter(Boolean).join(', ');
       const body = `<em>Reihenfolge</em><div class="acts"><button data-forder="${n}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>Nach oben</button><button data-forder="${n}" data-dir="1" ${i === floors.length - 1 ? 'disabled' : ''}>Nach unten</button></div>` +
         `<em>Fenster je Zeile</em>${this._chips(`data-fcols="${n}"`, c.floor_cols?.[f.name] || '', [['', 'Standard'], ...[1, 2, 3, 4, 5, 6].map((x) => [x, String(x)])])}` +
-        `<button class="colorfold" data-fcfold="${n}" aria-expanded="${!!copen}"><span>Farbe des Rahmens</span><s style="background:${shown}"></s>${spIcon(copen ? 'up' : 'down', 16)}</button>` +
+        `<button class="colorfold" data-fcfold="${n}" aria-expanded="${!!copen}"><span>Farbe des Rahmens</span><s style="background:${shown}"></s>${spTri(copen)}</button>` +
         (copen ? `<div class="fsw">${[['Standard', ''], ...SP_FLOOR_COLORS].map(([name, hex]) => `<button data-fcolor="${n}" data-v="${hex}" class="${col === hex ? 'on' : ''}" ${hex ? `style="background:${hex}"` : ''} aria-label="${name}">${name}</button>`).join('')}</div>` : '') +
         (c.floor_flow ? `<em>Unvollständige Zeile</em>${this._chips(`data-flead="${n}"`, c.floor_lead?.[f.name] ? 'start' : 'end', [['end', 'Unten'], ['start', 'Oben, rechts']])}` : '') +
         (c.floor_flow ? `<em>Letzte Zeile</em>${this._chips(`data-fright="${n}"`, c.floor_right?.[f.name] ? 'right' : 'left', [['left', 'Linksbündig'], ['right', 'Rechtsbündig']])}` : '') +
@@ -1371,7 +1470,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       (c.floor_flow ? this._switch('data-fjoin', c.floor_join !== false, 'Rahmen einer Etage über mehrere Zeilen verbinden') : '') +
       (c.floor_flow ? pick('floor_tone', 'Farbe der Rahmen', [['alt', 'Wechselnd'], ['same', 'Einheitlich']]) : '') +
       this._switch('data-clickfloor', c.click_floor, 'Klick auf eine Etagenzeile klappt die Etage auf und zu') +
-      `<button class="colorfold" data-advfold aria-expanded="${!!this._adv}"><span>Je Etage anpassen</span>${spIcon(this._adv ? 'up' : 'down', 16)}</button>` + (this._adv ? perFloor : '');
+      `<button class="colorfold" data-advfold aria-expanded="${!!this._adv}"><span>Je Etage anpassen</span>${spTri(this._adv)}</button>` + (this._adv ? perFloor : '');
 
     const favoriten = `<em>Favoriten ${info('data-favinfo', this._favinfo)}</em>` +
       (this._favinfo ? '<p class="help">Favoriten sind Fenster, die du schnell erreichen willst. Sie sind immer farbig hervorgehoben (Stärke 0 % schaltet die Farbe ab). Du legst sie hier fest oder, wenn die Sterne eingeschaltet sind, mit dem Stern am Fenster. Beides ist dasselbe und gilt für alle Geräte, jeder Benutzer darf Sterne antippen.<br><b>Im Favoritenbereich</b> (Platz ganz oben): je Favorit, ob er im Block unter der Kopfzeile steht; sonst ist er nur in seiner Etage hervorgehoben. Der Pfeil bei Einzelne Fenster ändert den Block nicht.<br><b>Zugeklappt sichtbar</b> (Platz in der Etage): je Favorit, ob er bei zugeklappter Karte bzw. Etage stehen bleibt.<br><b>Ganz oben:</b> eigener Block unter der Kopfzeile, mit eigener Zahl Felder je Zeile.<br><b>In der Etage oben:</b> Favoriten stehen vor den anderen Fenstern ihrer Etage.<br><b>Felder je Zeile:</b> bei 1 oder 2 werden die Fenster flache Zeilen wie die Etagentasten, ab 3 Kacheln. Das gilt überall in der Karte.</p>' : '') +
@@ -1399,9 +1498,9 @@ class ShutterPlanCardEditor extends HTMLElement {
     const d = this._data;
     const tabs = [['covers', 'Fenster'], ['times', 'Zeiten'], ['persons', 'Anwesenheit'], ['view', 'Anzeige']];
     const body = d ? { covers: () => this._covers(), times: () => this._times(), persons: () => this._persons(), view: () => this._view() }[this._tab]() : '';
-    this.shadowRoot.innerHTML = `<style>${SP_EDIT_CSS}:host{--hl:${spColor(this._config.highlight_color)}}</style><div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${this._tab === k ? 'sel' : ''}">${t}</button>`).join('')}</div>
-    ${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}${body}
-    <p>Alle Änderungen gelten erst nach "Speichern".</p>`;
+    spPatch(this.shadowRoot, `<style>${SP_EDIT_CSS}:host{--hl:${spColor(this._config.highlight_color)}}</style><div class="tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${this._tab === k ? 'sel' : ''}">${t}</button>`).join('')}</div>
+    <div>${this._error ? `<p class="err">${spEsc(this._error)}</p>` : ''}</div><div>${body}</div>
+    <p>Alle Änderungen gelten erst nach "Speichern".</p><div class="foot"><a href="https://github.com/LinnFidelius/shutter-plan/issues/new/choose" target="_blank" rel="noopener">Fehler melden oder Wunsch äußern</a><span>Shutter Card ${SP_VERSION}</span></div>`);
     this._bind();
   }
 
@@ -1437,14 +1536,13 @@ class ShutterPlanCardEditor extends HTMLElement {
   }
 
   _bind() {
-    const q = (sel, ev, fn) => this.shadowRoot.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, (e) => { e.stopPropagation(); fn(el, e); }));
+    const q = (sel, ev, fn) => spOn(this.shadowRoot, sel, ev, (el, e) => { e.stopPropagation(); fn(el, e); });
     q('[data-tab]', 'click', (el) => { this._tab = el.dataset.tab; this._render(); });
-    const d = this._data;
-    if (!d) return;
-    const covers = () => structuredClone(d.covers);
+    if (!this._data) return;
+    const covers = () => structuredClone(this._data.covers);
     const cover = (id, change) => { const c = covers(); Object.assign(c[id], change); this._save({ covers: c }); };
     const add = (id) => { const c = covers(); c[id] = { open: true, evening: 'close', position: 20 }; this._sel = id; this._save({ covers: c }); };
-    this.shadowRoot.querySelectorAll('.range input').forEach(spSwipe);
+    this.shadowRoot.querySelectorAll('.swipe').forEach(spSwipe);
     q('[data-sel]', 'click', (el) => { this._sel = this._sel === el.dataset.sel ? null : el.dataset.sel; this._render(); });
     q('[data-grip]', 'pointerdown', (el, e) => this._drag(el, e));
     q('[data-step]', 'click', (el) => {
@@ -1468,12 +1566,13 @@ class ShutterPlanCardEditor extends HTMLElement {
     });
     q('[data-add]', 'click', (el) => add(el.dataset.add));
     const slot = this.shadowRoot.querySelector('[data-picker]');
-    if (slot) {
+    if (slot?.firstChild) slot.firstChild.selector = { entity: { filter: { domain: 'cover' }, exclude_entities: Object.keys(this._data.covers) } };
+    else if (slot) {
       const picker = document.createElement('ha-selector');
       picker.hass = this._hass;
-      picker.selector = { entity: { filter: { domain: 'cover' }, exclude_entities: Object.keys(d.covers) } };
+      picker.selector = { entity: { filter: { domain: 'cover' }, exclude_entities: Object.keys(this._data.covers) } };
       picker.required = false;
-      picker.addEventListener('value-changed', (e) => { e.stopPropagation(); if (e.detail.value) add(e.detail.value); });
+      picker.addEventListener('value-changed', (e) => { e.stopPropagation(); if (e.detail.value) add(e.detail.value); picker.value = ''; });
       slot.append(picker);
     }
     const setContact = (id, value) => { const c = covers(); if (value) {
@@ -1485,17 +1584,19 @@ class ShutterPlanCardEditor extends HTMLElement {
     };
     q('[data-lock]', 'change', (el) => cover(el.dataset.lock, { lock: el.checked }));
     this.shadowRoot.querySelectorAll('[data-contact]').forEach((box) => {
-      const id = box.dataset.contact, picker = document.createElement('ha-selector');
+      const id = box.dataset.contact;
+      if (box.firstChild) { box.firstChild.value = this._data.covers[id].contact || ''; return; }
+      const picker = document.createElement('ha-selector');
       picker.hass = this._hass;
       picker.selector = { entity: { filter: { domain: 'binary_sensor', device_class: ['door', 'window', 'opening', 'garage_door'] } } };
-      picker.value = d.covers[id].contact || '';
+      picker.value = this._data.covers[id].contact || '';
       picker.required = false;
-      picker.addEventListener('value-changed', (e) => { e.stopPropagation(); if ((e.detail.value || '') !== (d.covers[id].contact || '')) setContact(id, e.detail.value); });
+      picker.addEventListener('value-changed', (e) => { e.stopPropagation(); if ((e.detail.value || '') !== (this._data.covers[id].contact || '')) setContact(id, e.detail.value); });
       box.append(picker);
     });
     q('[data-contacttext]', 'change', (el) => setContact(el.dataset.contacttext, el.value.trim()));
     q('[data-cinfo]', 'click', () => { this._cinfo = !this._cinfo; this._render(); });
-    q('[data-notify]', 'change', (el) => { const on = d.notify || []; this._save({ notify: el.checked ? [...on, el.dataset.notify] : on.filter((n) => n !== el.dataset.notify) }); });
+    q('[data-notify]', 'change', (el) => { const on = this._data.notify || []; this._save({ notify: el.checked ? [...on, el.dataset.notify] : on.filter((n) => n !== el.dataset.notify) }); });
     q('[data-adding]', 'click', () => { this._adding = !this._adding; this._query = ''; this._render(); });
     q('[data-search]', 'input', (el) => { this._query = el.value; this._filter(); });
     this._filter();
@@ -1521,12 +1622,20 @@ class ShutterPlanCardEditor extends HTMLElement {
       if (el.dataset.v === spFloor(this._hass, id).name) delete over[id]; else over[id] = el.dataset.v;
       this._set('floor_of', over);
     });
-    q('[data-when]', 'click', (el) => this._save({ when: { morning: 'all_away', evening: 'all_away', ...d.when, [el.dataset.when]: el.dataset.v } }));
-    q('[data-person]', 'change', (el) => this._save({ persons: el.checked ? [...d.persons, el.dataset.person] : d.persons.filter((p) => p !== el.dataset.person) }));
-    const week = (part, days, value) => { const w = { ...d[part] }; days.split(',').forEach((k) => { w[k] = value(w[k]); }); this._save({ [part]: w }); };
+    q('[data-when]', 'click', (el) => this._save({ when: { morning: 'all_away', evening: 'all_away', ...this._data.when, [el.dataset.when]: el.dataset.v } }));
+    q('[data-person]', 'change', (el) => this._save({ persons: el.checked ? [...this._data.persons, el.dataset.person] : this._data.persons.filter((p) => p !== el.dataset.person) }));
+    const week = (part, days, value) => { const w = { ...this._data[part] }; days.split(',').forEach((k) => { w[k] = value(w[k]); }); this._save({ [part]: w }); };
     q('[data-on]', 'change', (el) => week(el.dataset.on, el.dataset.days, () => (el.checked ? [...SP_PART[el.dataset.on]] : null)));
     q('[data-split]', 'click', (el) => { const k = '_split_' + el.dataset.split; this[k] = !this[k]; this._render(); });
     q('[data-title]', 'change', (el) => this._set('title', el.value));
+    q('[data-clr]', 'click', (el) => { const inp = el.previousElementSibling; if (inp.value) { inp.value = ''; inp.dispatchEvent(new Event('change', { bubbles: true })); } });
+    q('[data-short]', 'change', (el) => { const m = { ...(this._config.short || {}) }, v = el.value.trim(); if (v) m[el.dataset.short] = v; else delete m[el.dataset.short]; this._set('short', m); });
+    q('[data-shinfo]', 'click', () => { this._shinfo = !this._shinfo; this._render(); });
+    q('[data-icons]', 'change', (el) => this._set('show_icons', el.checked));
+    q('[data-symfold]', 'click', () => { this._symOpen = !this._symOpen; this._render(); });
+    q('[data-symtab]', 'click', (el) => { this._symTab = el.dataset.symtab; this._render(); });
+    q('[data-sympick]', 'click', (el) => { this._config = { ...this._config, icon_style: el.dataset.st }; this._set('head_icon', el.dataset.sympick); });
+    q('[data-symtext]', 'change', (el) => this._set('head_icon', el.value.trim()));
     q('[data-cfg]', 'click', (el) => this._set(el.dataset.cfg, el.dataset.cfg === 'columns' ? Number(el.dataset.v) : el.dataset.v));
     q('[data-clickfloor]', 'change', (el) => this._set('click_floor', el.checked));
     q('[data-brk]', 'click', (el) => {
@@ -1567,7 +1676,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       else if (target === 'm') cover(id, { morning_position: v });
       else cover(id, { position: v });
     });
-    if (this._pct) spPctBind(this.shadowRoot, this._pct);
+    if (this._pct && !this._pct.live) { this._pct.live = true; spPctBind(this.shadowRoot, this._pct); }
     q('[data-hlstr]', 'change', (el) => this._set('highlight_strength', Number(el.value)));
     q('[data-fav]', 'change', (el) => {
       const id = el.dataset.fav;
@@ -1576,8 +1685,8 @@ class ShutterPlanCardEditor extends HTMLElement {
     });
     /* Visible while folded, per favorite; the first change turns the older card-wide switches into this list. */
     q('[data-keep]', 'change', (el) => {
-      const c = { ...SP_DEFAULTS, ...this._config }, ids = Object.keys(d.covers).filter((id) => d.covers[id].favorite || c.highlight.includes(id));
-      const hidden = ids.filter((id) => !spKeep(c, d.covers, id)).filter((id) => id !== el.dataset.keep);
+      const c = { ...SP_DEFAULTS, ...this._config }, ids = Object.keys(this._data.covers).filter((id) => this._data.covers[id].favorite || c.highlight.includes(id));
+      const hidden = ids.filter((id) => !spKeep(c, this._data.covers, id)).filter((id) => id !== el.dataset.keep);
       this._set('fav_hidden', el.checked ? hidden : [...hidden, el.dataset.keep]);
     });
     q('[data-favcols]', 'click', (el) => this._set('fav_cols', Number(el.dataset.v) || 0));
@@ -1597,6 +1706,11 @@ class ShutterPlanCardEditor extends HTMLElement {
 }
 
 const SP_EDIT_CSS = `
+.foot{display:flex;justify-content:space-between;gap:8px;margin-top:14px;font-size:12px;color:var(--secondary-text-color)}.foot a{color:inherit}
+.tri{flex:none}.tf{position:relative}.tf input{padding-right:36px!important}.clr{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:28px;height:28px;padding:0;border-radius:50%;background:none;font-size:20px;line-height:1;color:var(--secondary-text-color)}.tf input:placeholder-shown+.clr{display:none}
+.stabs{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.stabs button{flex:1 0 auto;padding:6px 8px;font-size:12px;border-radius:10px}
+.syms{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:4px;max-height:236px;overflow-y:auto;overscroll-behavior:contain;margin-top:6px;color:#5B9BD5}.syms button{padding:4px;height:44px;display:flex;align-items:center;justify-content:center;min-width:0}.syms img{width:34px;height:34px;object-fit:contain}.syms .auto{font-size:11px}.syms button.sel{box-shadow:0 0 0 2px var(--primary-text-color)}
+.syms .ps{width:34px;height:34px;display:flex;align-items:center;justify-content:center}.mini{width:26px;height:26px;display:flex;align-items:center;justify-content:center;color:#5B9BD5;flex:none}.mini img{width:26px;height:26px;object-fit:contain}
 :host{display:block;font-size:14px;color:var(--primary-text-color);--soft:rgba(128,128,128,.14)}
 button{font:inherit;color:inherit;border:0;background:var(--soft);border-radius:12px;padding:8px 10px;cursor:pointer}
 button.sel{background:#5B9BD5;color:#000;font-weight:600}
@@ -1608,7 +1722,7 @@ button:disabled{opacity:.4;cursor:default}
 h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-text-color);margin:8px 2px}
 .list{display:flex;flex-direction:column;gap:6px}
 .card{background:var(--soft);border-radius:16px;overflow:hidden}.card.hl{box-shadow:inset 0 0 0 1.5px var(--hl)}
-.info{width:22px;height:22px;min-width:0;padding:0;border-radius:50%;margin-left:6px;font:italic 700 13px serif}.help{background:var(--soft);border-radius:12px;padding:10px;line-height:1.6}
+.info{width:22px;height:22px;min-width:0;padding:0;border-radius:50%;margin-left:6px;font:italic 700 13px serif;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle}.help{background:var(--soft);border-radius:12px;padding:10px;line-height:1.6}
 .colorfold{width:100%;display:flex;align-items:center;gap:10px;margin-top:10px;text-align:left}.colorfold span{flex:1}.colorfold s{width:22px;height:22px;border-radius:7px;flex:none}
 .swatches{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-top:8px}.swatches button{height:26px;min-width:0;padding:0;border-radius:7px}.swatches button.on{box-shadow:0 0 0 3px var(--primary-text-color)}
 .range input.hue{-webkit-appearance:none;appearance:none;height:18px;border-radius:9px;background:linear-gradient(90deg,#f88,#ff8,#8f8,#8ff,#88f,#f8f,#f88)}.hue::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:26px;border-radius:5px;background:#fff;box-shadow:0 1px 5px #000a}
