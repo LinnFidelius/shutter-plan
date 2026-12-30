@@ -48,6 +48,7 @@ HACS, benutzerdefiniertes Repository (Typ Integration), danach unter Geräte & D
 ## Weitere Karten dieser Reihe
 
 - [Energiefluss Card](https://github.com/LinnFidelius/energiefluss-card): Energiefluss im SMA-Stil
+- [Plug Card](https://github.com/LinnFidelius/plug-card): Steckdosen mit Leistung, Schalter und Verlauf
 - [Server Card](https://github.com/LinnFidelius/server-card): Hypervisor und NAS auf einen Blick
 - [Room Climate Card](https://github.com/LinnFidelius/room-climate-card): Raumklima nach Stockwerken
 - [Update Card](https://github.com/LinnFidelius/update-card): Updates auf einen Blick
