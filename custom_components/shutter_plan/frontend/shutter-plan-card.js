@@ -37,8 +37,11 @@ function spOutline(rs) {
   }
   return d + 'Z';
 }
-const SP_DEFAULTS = { title: 'Rollläden', columns: 4, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, fav_place: 'top', fav_on_closed: true, fav_on_open: true, fav_floor_keep: true, fav_star: false, popup_extras: false, floor_flow: false, floor_break: {}, floor_order: [], floor_cols: {}, floor_color: {}, floor_tone: 'alt', floor_join: true, floor_right: {}, floor_lead: {}, safety_auto_mode: '', stages: false, fav_cols: 0, short: {}, show_icons: true, head_icon: '', icon_style: '3d-frei' };
-const SP_VERSION = '0.23.0';
+const SP_DEFAULTS = { title: 'Rollläden', columns: 4, wide_cols: 0, fav_cols_wide: 0, floor_cols_wide: {}, controls: 'both', buttons: 'all', floors: [], highlight: [], order: [], floor_of: {}, types: {}, floor_place: 'panel', floor_show: 'both', safety: 'off', highlight_color: '#FFE8A2', safety_auto: false, highlight_always: false, highlight_strength: 50, click_head: false, click_floor: false, fav_place: 'top', fav_on_closed: true, fav_on_open: true, fav_floor_keep: true, fav_star: false, popup_extras: false, floor_flow: false, floor_break: {}, floor_order: [], floor_cols: {}, floor_color: {}, floor_tone: 'alt', floor_join: true, floor_right: {}, floor_lead: {}, safety_auto_mode: '', stages: false, fav_cols: 0, short: {}, show_icons: true, head_icon: '', icon_style: '3d-frei' };
+const SP_VERSION = '0.24.0';
+/* Windows per row: 1 to 8. A card from SP_WIDE px on counts as wide and may have its own number. */
+const SP_NUMS = [1, 2, 3, 4, 5, 6, 7, 8], SP_WIDE = 480;
+const spNum = (v, d) => (SP_NUMS.includes(Number(v)) ? Number(v) : d);
 const SP_TONES = ['#9AC1E4', '#CCCCFF'];
 const SP_FLOOR_COLORS = [['Blau', '#9AC1E4'], ['Lila', '#CCCCFF'], ['Gelb', '#FFE8A2'], ['Grün', '#C6E0B4'], ['Rosa', '#FFCCFF'], ['Orange', '#F8CBAD'], ['Türkis', '#CCFFFF'], ['Grau', '#EDEDED']];
 /* Own floor order first (as saved), floors not listed keep their position after it. */
@@ -528,8 +531,10 @@ class ShutterPlanCard extends HTMLElement {
     window.addEventListener('keydown', this._onKey);
     this._commit();
     if (this._hass && this.shadowRoot) this._load();
+    this._wro = new ResizeObserver(() => { if (this._data && this.offsetWidth && !this._dragging && this._layout() !== this._lay) this._render(); });
+    this._wro.observe(this);
   }
-  disconnectedCallback() { window.removeEventListener('keydown', this._onKey); window.removeEventListener('shutter-plan-data', this._onData); window.removeEventListener('shutter-plan-draft', this._onDraft); }
+  disconnectedCallback() { this._wro?.disconnect(); window.removeEventListener('keydown', this._onKey); window.removeEventListener('shutter-plan-data', this._onData); window.removeEventListener('shutter-plan-draft', this._onDraft); }
 
   /* The preview in the editor shows the unsaved rules, every other card the saved ones. */
   _use(data) { this._data = spDraft && spInDialog(this) ? spDraft.data : data; }
@@ -643,7 +648,16 @@ class ShutterPlanCard extends HTMLElement {
     return ids.some((id) => { const n = this._config.short?.[id] || spShort(spName(this._hass, id)); return n.includes('|') || n.length * 5.7 > w; });
   }
 
-  _cols() { const n = Number(this._config.columns); return [1, 2, 3, 4, 5, 6].includes(n) ? n : 4; }
+  /* Width of the card in px; wide switches back a little later than on, so a scroll bar never makes it flip. */
+  _wideNow() { const w = this.offsetWidth || 390; this._wide = w >= SP_WIDE - (this._wide ? 20 : 0); return this._wide && spNum(this._config.wide_cols, 0) > 0; }
+  _cols() { const n = spNum(this._config.columns, 4); return this._wideNow() ? spNum(this._config.wide_cols, n) : n; }
+  /* Tight tiles from five per row on while a tile is narrow; from seven on a very narrow tile only has room for the buttons. */
+  _tileW(k) { return ((this.offsetWidth || 390) - 28) / k; }
+  _tight(k) { return k > 4 && this._tileW(k) < 76; }
+  _slim(k) { return k > 6 && this._tileW(k) < 50; }
+  _kind(k) { const c = this._config.controls; return c !== 'none' && this._slim(k) ? 'buttons' : c; }
+  /* Everything in the layout that depends on the width; the card is only drawn again when this changes. */
+  _layout() { return JSON.stringify([this._cols(), ...SP_NUMS.map((k) => [this._tight(k), this._slim(k)])]); }
   _tile(id, place = '', k = this._cols()) {
     const c = this._data.covers[id];
     const s = this._hass.states[id];
@@ -655,13 +669,13 @@ class ShutterPlanCard extends HTMLElement {
       : c.evening === 'manual' ? `<mark class="h" title="nur manuell">${spIcon('hand', 12)}</mark>` : '';
     const move = this._moving(id);
     const g = spGuard(this._hass, c), ct = spContact(this._hass, c);
-    const chip = ct ? `<span class="cc ${ct[0]}" title="${spEsc(g ? spGuardText(this._hass, c, g)[1] : ct[2])}">${g ? spIcon('lock', 9) : ''}${k > 4 ? ct[1] : ct[2]}</span>` : '';
+    const chip = ct ? `<span class="cc ${ct[0]}" title="${spEsc(g ? spGuardText(this._hass, c, g)[1] : ct[2])}">${g ? spIcon('lock', 9) : ''}${this._tight(k) ? ct[1] : ct[2]}</span>` : '';
     const status = move ? `<b class="go">${move === 'up' ? '&#9650; öffnet' : move === 'down' ? '&#9660; schließt' : 'fährt'}</b>` : text;
     const fav = !!c.favorite;
     const star = !this._config.fav_star ? '' : `<button class="star ${fav ? 'on' : ''}" data-star="${id}" aria-pressed="${fav}" aria-label="${fav ? 'Favorit entfernen' : 'Als Favorit markieren'}">${spIcon('star', 13)}</button>`;
-    return `<div class="tile ${k > 4 ? 'tight' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}${mark}
+    return `<div class="tile ${this._tight(k) ? 'tight' : ''}${this._slim(k) ? ' slim' : ''} ${this._favSet?.has(id) ? 'hl' : ''} ${move ? 'mv' : ''}"${place ? ` style="${place}"` : ''}>${star}${mark}
       <button class="pic" data-pic="${id}" aria-label="${spEsc(name)}">${spWindow(this._pos(id), spType(this._config, id, name))}${chip}</button>
-      <div class="nm" title="${spEsc(name)}"><span lang="de">${this._nm(id, name)}</span></div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._config.controls)}</div></div>`;
+      <div class="nm" title="${spEsc(name)}"><span lang="de">${this._nm(id, name)}</span></div><div class="pc">${status}</div><div class="ctl">${this._controls(id, this._kind(k))}</div></div>`;
   }
 
   /* Flat one-line row, used wherever one or two windows share a line:
@@ -703,7 +717,7 @@ class ShutterPlanCard extends HTMLElement {
   }
 
   /* One or two windows per line: flat rows everywhere in the card; from three on tiles. */
-  _grid(ids, k = this._cols()) { if (k <= 2) return this._frs(ids, k); return `<div class="grid${k > 4 ? ' tg' : ''}" ${k !== this._cols() ? `style="--cols:${k}"` : ''}>${ids.map((id) => this._tile(id, '', k)).join('')}</div>`; }
+  _grid(ids, k = this._cols()) { if (k <= 2) return this._frs(ids, k); return `<div class="grid${this._tight(k) ? ' tg' : ''}" ${k !== this._cols() ? `style="--cols:${k}"` : ''}>${ids.map((id) => this._tile(id, '', k)).join('')}</div>`; }
 
   _render() {
     if (!this._hass || !this.shadowRoot || !this._config) return;
@@ -713,7 +727,8 @@ class ShutterPlanCard extends HTMLElement {
     const root = this.shadowRoot, cfg = this._config, d = this._data;
     const keepScroll = root.querySelector('.pop')?.scrollTop || 0;
     const dark = this._hass.themes?.darkMode ?? true;
-    const cols = [1, 2, 3, 4, 5, 6].includes(Number(cfg.columns)) ? Number(cfg.columns) : 4;
+    const cols = this._cols(), wide = this._wideNow();
+    this._lay = this._layout();
     const str = Math.max(0, Math.min(100, Number(cfg.highlight_strength ?? 50) || 0));
     let body = '';
     if (d) {
@@ -740,7 +755,7 @@ class ShutterPlanCard extends HTMLElement {
       /* Folded floors only count while folding floors is switched on; otherwise every floor is open. */
       const favs = this._favSet = this._favs(), shut = cfg.click_floor ? this._shut() : [];
       const kept = new Set([...favs].filter((id) => this._keepShown(id)));
-      const favK = [1, 2, 3, 4, 5, 6].includes(Number(cfg.fav_cols)) ? Number(cfg.fav_cols) : cols;
+      const favK = spNum(wide ? cfg.fav_cols_wide : cfg.fav_cols, cols);
       /* Favorites area: every favorite switched on for it, whether the single windows are open or not. */
       const topIds = cfg.fav_place === 'floor' ? [] : [...kept];
       const favTop = topIds.length ? `<div class="favs">${this._grid(spSort(topIds, cfg.order), favK)}</div>` : '';
@@ -749,7 +764,7 @@ class ShutterPlanCard extends HTMLElement {
         const mine = f.ids.filter((id) => favs.has(id)), closed = shut.includes(f.name) && !only;
         return only ? mine.filter((id) => kept.has(id)) : closed ? (floorFav && cfg.fav_floor_keep ? mine.filter((id) => kept.has(id)) : []) : floorFav ? [...mine, ...f.ids.filter((id) => !favs.has(id))] : f.ids;
       };
-      const kOf = (name) => { const v = Number(cfg.floor_cols?.[name]); return v >= 1 && v <= 6 ? v : cols; };
+      const kOf = (name) => spNum((wide ? cfg.floor_cols_wide : cfg.floor_cols)?.[name], cols);
       const section = (f, only) => {
         const ids = idsOf(f, only), tint = cfg.floor_color?.[f.name];
         /* Every floor (open or folded) heads with the same compact bar: name, slider, up, stop, down,
@@ -760,27 +775,28 @@ class ShutterPlanCard extends HTMLElement {
       /* Floors continue in one row. Every floor is one frame: pieces in neighbouring rows that overlap
          are joined through the gap between the rows, so the frame reads as a single shape.
          Inner corners where the shape steps are rounded (radius R). */
-      /* 60 tracks per row: every floor has its own windows per row (1 to 6) and floors can share a row. */
+      /* 60 tracks per row (120 with eight, times seven with seven windows): every floor has its own windows per row and floors can share a row. */
       const flow = (list) => {
-        const gap = cols > 4 ? 10 : 14, join = cfg.floor_join !== false;
-        let row = 0, o = 0, lim = 60, out = '', gid = 0;
-        const nextRow = () => { row += 1; o = 0; lim = 60; };
+        const used = [cols, ...list.map(([f]) => kOf(f.name))], T = 60 * (used.includes(8) ? 2 : 1) * (used.includes(7) ? 7 : 1);
+        const gap = this._tight(cols) ? 10 : 14, join = cfg.floor_join !== false;
+        let row = 0, o = 0, lim = T, out = '', gid = 0;
+        const nextRow = () => { row += 1; o = 0; lim = T; };
         const room = (w) => { if (o + w > lim) nextRow(); };
         list.forEach(([f, ids, only], fi) => {
-          const k = kOf(f.name), w = 60 / k;
+          const k = kOf(f.name), w = T / k;
           const flat = k <= 2;
-          if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && (o || lim < 60)) nextRow();
+          if (fi > 0 && cfg.floor_break?.[f.name] === 'new' && (o || lim < T)) nextRow();
           const fold = cfg.click_floor && !only, tone = cfg.floor_color?.[f.name] || (cfg.floor_tone === 'same' ? '#8497B0' : SP_TONES[fi % SP_TONES.length]);
           const legend = (first) => `<span class="lg${first ? '' : ' again'}" ${fold && first ? `data-ffold="${spEsc(f.name)}"` : ''}>${spEsc(f.name)}${fold && first ? this._chev(f) : ''}</span>`;
           if (!ids.length && !only && shut.includes(f.name)) {
-            if (o || lim < 60) nextRow();
+            if (o || lim < T) nextRow();
             gid += 1;
-            out += `<div class="ff only bar" data-g="${gid}" style="--t:${tone};grid-row:${row + 1};grid-column:1 / span 60">${this._floorBar(f, true)}</div>`;
+            out += `<div class="ff only bar" data-g="${gid}" style="--t:${tone};grid-row:${row + 1};grid-column:1 / span ${T}">${this._floorBar(f, true)}</div>`;
             nextRow();
             return;
           }
           if (!ids.length) {
-            const cw = 60 / cols;
+            const cw = T / cols;
             room(cw);
             gid += 1;
             out += `<div class="ff only" data-g="${gid}" style="--t:${tone};grid-row:${row + 1};grid-column:${o + 1} / span ${cw}">${legend(true)}</div>`;
@@ -827,7 +843,7 @@ class ShutterPlanCard extends HTMLElement {
           });
         });
         /* The frames themselves are drawn by _frames() as one outline per connected group of pieces. */
-        return `<div class="flow" style="--g:${gap}px"><svg class="fsvg" aria-hidden="true" data-keep></svg>${out}</div>`;
+        return `<div class="flow" style="--g:${gap}px;--T:${T}"><svg class="fsvg" aria-hidden="true" data-keep></svg>${out}</div>`;
       };
       const closedFavs = !this._open && floorFav
         ? (flowOn ? flow(floors.filter((f) => f.ids.some((id) => kept.has(id))).map((f) => [f, idsOf(f, true), true])) : floors.filter((f) => f.ids.some((id) => kept.has(id))).map((f) => section(f, true)).join('')) : '';
@@ -1132,7 +1148,7 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 @container (max-width:259px){.cs{gap:1px;font-size:9px}.cs svg{width:8px;height:8px;flex:none}.cs .lw{display:none}.cs .sw2{display:inline}.fr.b .swipe,.fr.b .sl,.fr .st .lt{display:none}.fr .st .sh{display:inline}.fr.b .fn{flex:1 1 0}.fr .st{min-width:0;font-size:9.5px}
 .fr.b{gap:3px}.fr.b .st{width:26px;min-width:26px;display:flex;flex-direction:column;align-items:stretch;text-align:center;font-size:9.5px}.fr.b .st .sh,.fr.b .st .go{line-height:12px}.fr.b .gg{display:block}}
 @container (max-width:199px){.fr{padding-left:9px;gap:3px}.fr .fn{font-size:11px;line-height:12px}.fr .fn span{-webkit-line-clamp:3}.fr .cs{line-height:11px}.fr .seg{width:72px}.fr .seg button{height:30px}.fr.s .fn{flex-basis:50%}.fr.b{gap:2px}.fr.b .seg{width:68px}}
-.grid.tg{gap:4px}.tile.tight{padding-left:2px;padding-right:2px;min-width:0}.tile.tight .seg{flex-direction:column;display:flex}.tile.tight .nm,.tile.tight .pc{font-size:10px}.tile.tight mark{font-size:8px;padding:1px 3px}.fl.tint{background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent)}
+.grid.tg{gap:4px}.grid.tg .tile{width:calc((100% - (var(--cols) - 1) * 4px) / var(--cols) - .01px)}.tile.tight{padding-left:2px;padding-right:2px;min-width:0}.tile.tight .seg{flex-direction:column;display:flex}.tile.tight .nm,.tile.tight .pc{font-size:10px}.tile.tight mark{font-size:8px;padding:1px 3px}.tile.slim .seg button{min-height:34px}.fl.tint{background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 55%,transparent)}
 .swipe{position:relative;display:block;touch-action:pan-y;cursor:pointer}
 .bub{display:none;position:absolute;bottom:calc(100% + 14px);transform:translateX(-50%);z-index:5;padding:3px 9px;border-radius:10px;background:#5B9BD5;color:#000;font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;box-shadow:0 4px 12px #0006;pointer-events:none}
 .on>.bub{display:block}.off>.bub{background:#FF9999}.off .sl{opacity:.45}
@@ -1151,7 +1167,7 @@ mark.m{background:#CCCCFF}mark.p{background:#FFE8A2}mark.h{background:#FFC20D;pa
 @container (max-width:199px){.fr .fn.two span{-webkit-line-clamp:2;line-height:12px}}
 .tile .pc{height:12px;line-height:12px}.gl{min-height:52px;margin-top:6px;font-size:11px;line-height:1.35;text-align:center}.gl .cc{font-size:11px;line-height:16px;padding:1px 9px;border-radius:9px}.gl p{margin:4px 0 0;color:var(--mut)}.seg button.lock{opacity:.3}
 .empty,.err{font-size:13px;color:var(--mut)}.err{color:var(--error-color,#c00)}
-.flow{position:relative;display:grid;grid-template-columns:repeat(60,minmax(0,1fr));column-gap:0;row-gap:28px;margin:24px calc(var(--g,14px) / -2) 0}
+.flow{position:relative;display:grid;grid-template-columns:repeat(var(--T,60),minmax(0,1fr));column-gap:0;row-gap:28px;margin:24px calc(var(--g,14px) / -2) 0}
 .flow .tile{width:auto;z-index:1;margin:0 calc(var(--g,14px) / 2)}
 .ff{position:relative;z-index:0;margin:-4px calc(var(--g,14px) / 2 - 4px)}
 .fsvg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:0}
@@ -1424,7 +1440,10 @@ class ShutterPlanCardEditor extends HTMLElement {
     const favCount = favIds.length;
 
     const karte = `<em>Titel</em>${tf('data-title', c.title)}` +
-      pick('columns', 'Fenster je Zeile', [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)])) +
+      pick('columns', 'Fenster je Zeile', SP_NUMS.map((n) => [n, String(n)])) +
+      `<em>Fenster je Zeile auf breiten Karten ${info('data-winfo', this._winfo)}</em>` +
+      (this._winfo ? `<p class="help">Gilt, sobald die Karte mindestens ${SP_WIDE} px breit ist, zum Beispiel am Tablet oder PC. Entscheidend ist die Breite der Karte, nicht das Gerät. Etagen und Favoriten können dafür eine eigene Zahl bekommen.<br>Bei 7 oder 8 je Zeile zeigen sehr schmale Kacheln nur die Knöpfe, den Slider gibt es dann im Popup.</p>` : '') +
+      this._chips('data-widecols', spNum(c.wide_cols, ''), [['', 'Wie oben'], ...SP_NUMS.map((n) => [n, String(n)])]).replace('class="chips"', 'class="chips cn"') +
       `<em>Kopfzeile antippen ${info('data-stinfo', this._stinfo)}</em>` +
       (this._stinfo ? '<p class="help"><b>Alles darunter:</b> ein Tipp auf die Kopfzeile lässt nur Kopfzeile und Alle-Tasten stehen, der nächste Tipp holt die vorige Ansicht zurück.<br><b>Favoriten:</b> ein Tipp klappt nur den Favoritenbereich auf und zu.<br><b>Nichts:</b> die Kopfzeile reagiert nicht.<br>Der Pfeil bei Einzelne Fenster klappt immer nur die Etagen mit ihren Fenstern. Jedes Gerät merkt sich seine Ansicht.</p>' : '') +
       this._chips('data-cfg="head_tap"', spHead(c), [['none', 'Nichts'], ['favs', 'Favoriten'], ['all', 'Alles darunter']]) +
@@ -1456,7 +1475,8 @@ class ShutterPlanCardEditor extends HTMLElement {
       const colorName = col ? (SP_FLOOR_COLORS.find(([, hex]) => hex === col)?.[0] || 'eigene') : 'Standard';
       const sum = [`${c.floor_cols?.[f.name] || 'Standard'} Fenster je Zeile`, colorName, c.floor_flow && c.floor_right?.[f.name] ? 'rechtsbündig' : '', c.floor_flow && c.floor_lead?.[f.name] ? 'Teilzeile oben' : ''].filter(Boolean).join(', ');
       const body = `<em>Reihenfolge</em><div class="acts"><button data-forder="${n}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>Nach oben</button><button data-forder="${n}" data-dir="1" ${i === floors.length - 1 ? 'disabled' : ''}>Nach unten</button></div>` +
-        `<em>Fenster je Zeile</em>${this._chips(`data-fcols="${n}"`, c.floor_cols?.[f.name] || '', [['', 'Standard'], ...[1, 2, 3, 4, 5, 6].map((x) => [x, String(x)])])}` +
+        `<em>Fenster je Zeile</em>${this._chips(`data-fcols="${n}"`, c.floor_cols?.[f.name] || '', [['', 'Standard'], ...SP_NUMS.map((x) => [x, String(x)])]).replace('class="chips"', 'class="chips cn"')}` +
+        (spNum(c.wide_cols, 0) ? `<em>Fenster je Zeile auf breiten Karten</em>${this._chips(`data-fcolsw="${n}"`, c.floor_cols_wide?.[f.name] || '', [['', 'Standard'], ...SP_NUMS.map((x) => [x, String(x)])]).replace('class="chips"', 'class="chips cn"')}` : '') +
         `<button class="colorfold" data-fcfold="${n}" aria-expanded="${!!copen}"><span>Farbe des Rahmens</span><s style="background:${shown}"></s>${spTri(copen)}</button>` +
         (copen ? `<div class="fsw">${[['Standard', ''], ...SP_FLOOR_COLORS].map(([name, hex]) => `<button data-fcolor="${n}" data-v="${hex}" class="${col === hex ? 'on' : ''}" ${hex ? `style="background:${hex}"` : ''} aria-label="${name}">${name}</button>`).join('')}</div>` : '') +
         (c.floor_flow ? `<em>Unvollständige Zeile</em>${this._chips(`data-flead="${n}"`, c.floor_lead?.[f.name] ? 'start' : 'end', [['end', 'Unten'], ['start', 'Oben, rechts']])}` : '') +
@@ -1465,7 +1485,7 @@ class ShutterPlanCardEditor extends HTMLElement {
       return `<div class="card pad"><div class="fhead2"><strong>${n}</strong><small>${spEsc(sum)}</small></div>${body}</div>`;
     }).join('');
     const etagen = `<em>Anordnung ${info('data-finfo', this._finfo)}</em>` +
-      (this._finfo ? '<p class="help">Fortlaufend: eine Etage beginnt nicht in einer neuen Zeile, sondern setzt die Reihe der vorigen fort. Jede Etage behält einen eigenen Rahmen mit ihrem Namen, auch wenn er mitten in der Zeile endet oder in der nächsten weitergeht. Die Etagentasten stehen dann oben gesammelt.<br><b>Verbinden:</b> geht eine Etage über mehrere Zeilen, bilden die Teile einen durchgehenden Rahmen, soweit sie übereinander liegen.<br><b>Letzte Zeile rechtsbündig:</b> je Etage unter Je Etage anpassen; die letzte Zeile der Etage schließt rechts mit dem Rest der Etage ab.<br><b>Wechselnd:</b> benachbarte Etagen haben abwechselnd andere Pastelltöne.<br><b>Einheitlich:</b> alle Rahmen im gleichen Ton.<br><b>Je Etage anpassen:</b> Reihenfolge, Fenster je Zeile (1 bis 6, unabhängig vom Standard), Rahmenfarbe und bei fortlaufend, ob die Etage in der Reihe oder in einer neuen Zeile beginnt.</p>' : '') +
+      (this._finfo ? '<p class="help">Fortlaufend: eine Etage beginnt nicht in einer neuen Zeile, sondern setzt die Reihe der vorigen fort. Jede Etage behält einen eigenen Rahmen mit ihrem Namen, auch wenn er mitten in der Zeile endet oder in der nächsten weitergeht. Die Etagentasten stehen dann oben gesammelt.<br><b>Verbinden:</b> geht eine Etage über mehrere Zeilen, bilden die Teile einen durchgehenden Rahmen, soweit sie übereinander liegen.<br><b>Letzte Zeile rechtsbündig:</b> je Etage unter Je Etage anpassen; die letzte Zeile der Etage schließt rechts mit dem Rest der Etage ab.<br><b>Wechselnd:</b> benachbarte Etagen haben abwechselnd andere Pastelltöne.<br><b>Einheitlich:</b> alle Rahmen im gleichen Ton.<br><b>Je Etage anpassen:</b> Reihenfolge, Fenster je Zeile (1 bis 8, unabhängig vom Standard), Rahmenfarbe und bei fortlaufend, ob die Etage in der Reihe oder in einer neuen Zeile beginnt.</p>' : '') +
       this._switch('data-flow', c.floor_flow, 'Etagen fortlaufend in der Reihe') +
       (c.floor_flow ? this._switch('data-fjoin', c.floor_join !== false, 'Rahmen einer Etage über mehrere Zeilen verbinden') : '') +
       (c.floor_flow ? pick('floor_tone', 'Farbe der Rahmen', [['alt', 'Wechselnd'], ['same', 'Einheitlich']]) : '') +
@@ -1477,7 +1497,8 @@ class ShutterPlanCardEditor extends HTMLElement {
       this._switch('data-favstar', c.fav_star, 'Sterne an den Fenstern anzeigen') +
       pick('fav_place', 'Platz', [['floor', 'In der Etage oben'], ['top', 'Ganz oben']]) +
       (c.fav_place === 'floor' ? this._switch('data-favkeep', c.fav_floor_keep, 'Auch bei zugeklappter Etage zeigen')
-        : `<em>Felder je Zeile</em>${this._chips('data-favcols', [1, 2, 3, 4, 5, 6].includes(Number(c.fav_cols)) ? Number(c.fav_cols) : '', [['', 'Wie Karte'], ...[1, 2, 3, 4, 5, 6].map((x) => [x, String(x)])])}`) +
+        : `<em>Felder je Zeile</em>${this._chips('data-favcols', spNum(c.fav_cols, ''), [['', 'Wie Karte'], ...SP_NUMS.map((x) => [x, String(x)])]).replace('class="chips"', 'class="chips cn"')}` +
+          (spNum(c.wide_cols, 0) ? `<em>Felder je Zeile auf breiten Karten</em>${this._chips('data-favcolsw', spNum(c.fav_cols_wide, ''), [['', 'Wie Karte'], ...SP_NUMS.map((x) => [x, String(x)])]).replace('class="chips"', 'class="chips cn"')}` : '')) +
       `<em>${c.fav_place === 'floor' ? 'Favoriten und zugeklappt sichtbar' : 'Favoriten und Favoritenbereich'}</em>` + floors.map((f) => f.ids.map((id) => {
         const fav = favIds.includes(id), nm = spEsc(spShort(spName(this._hass, id)));
         return this._switch(`data-fav="${id}"`, fav, nm) + (fav ? `<div class="sub">${this._switch(`data-keep="${id}"`, spKeep(c, this._data.covers, id), spKeepLabel(c))}</div>` : '');
@@ -1485,7 +1506,7 @@ class ShutterPlanCardEditor extends HTMLElement {
 
     const zugriff = this._switch('data-autoall', !!this._data.auto_everyone, 'Automatik-Schalter und Popup-Extras für alle Benutzer bedienbar (sonst nur Administratoren)');
 
-    return this._group('karte', 'Karte', `${c.columns} Fenster je Zeile, Kopfzeile: ${{ none: 'nichts', favs: 'Favoriten', all: 'alles darunter' }[spHead(c)]}`, karte) +
+    return this._group('karte', 'Karte', `${c.columns} Fenster je Zeile${spNum(c.wide_cols, 0) ? ` (breit ${c.wide_cols})` : ''}, Kopfzeile: ${{ none: 'nichts', favs: 'Favoriten', all: 'alles darunter' }[spHead(c)]}`, karte) +
       this._group('tasten', 'Kopfzeile und Schutz', `${buttonsName}, Schutz ${c.safety === 'off' ? 'aus' : 'an'}`, tasten) +
       this._group('kacheln', 'Kacheln und Popup', `${controlsName}, Popup-Extras ${c.popup_extras ? 'an' : 'aus'}`, kacheln) +
       this._group('etagen', 'Etagen', c.floor_flow ? 'fortlaufend in der Reihe' : 'je Etage getrennt', etagen) +
@@ -1689,6 +1710,10 @@ class ShutterPlanCardEditor extends HTMLElement {
       const hidden = ids.filter((id) => !spKeep(c, this._data.covers, id)).filter((id) => id !== el.dataset.keep);
       this._set('fav_hidden', el.checked ? hidden : [...hidden, el.dataset.keep]);
     });
+    q('[data-widecols]', 'click', (el) => this._set('wide_cols', Number(el.dataset.v) || 0));
+    q('[data-winfo]', 'click', () => { this._winfo = !this._winfo; this._render(); });
+    q('[data-favcolsw]', 'click', (el) => this._set('fav_cols_wide', Number(el.dataset.v) || 0));
+    q('[data-fcolsw]', 'click', (el) => { const m = { ...(this._config.floor_cols_wide || {}) }; if (el.dataset.v) m[el.dataset.fcolsw] = Number(el.dataset.v); else delete m[el.dataset.fcolsw]; this._set('floor_cols_wide', m); });
     q('[data-favcols]', 'click', (el) => this._set('fav_cols', Number(el.dataset.v) || 0));
     q('[data-stinfo]', 'click', () => { this._stinfo = !this._stinfo; this._render(); });
     q('[data-info]', 'click', () => { this._info = !this._info; this._render(); });
@@ -1734,7 +1759,7 @@ h3{font-size:13px;margin:14px 2px 6px}p{font-size:12px;color:var(--secondary-tex
 .main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;text-align:left;padding:6px 10px 6px 0}
 .main .win{width:30px;height:39px;flex:none}.main span{flex:1;min-width:0;display:flex;flex-direction:column}small{font-size:11px;color:var(--secondary-text-color)}
 .body{padding:0 12px 12px}em{display:block;font-style:normal;font-size:12px;color:var(--secondary-text-color);margin:10px 0 4px}em.sec{margin-top:16px;padding-top:12px;border-top:1px solid var(--divider-color,#8883);font-weight:600}.chips.c5{gap:3px}.chips.c5 button{font-size:12px;padding:8px 1px;line-height:1.15}
-.chips{display:flex;gap:4px}.chips button{flex:1;padding:8px 2px;font-size:13px}.chips.wrap{flex-wrap:wrap}.chips.wrap button{flex:none;padding:8px 12px}
+.chips{display:flex;gap:4px}.chips button{flex:1;padding:8px 2px;font-size:13px}.chips.cn{display:grid;grid-template-columns:repeat(8,1fr)}.chips.cn button{min-width:0}.chips.cn button[data-v=""]{grid-column:1/-1}.chips.wrap{flex-wrap:wrap}.chips.wrap button{flex:none;padding:8px 12px}
 .range{display:flex;align-items:center;gap:10px;margin-top:8px}.range input{flex:1;accent-color:#5B9BD5}
 .range input.int{background:linear-gradient(90deg,#5B9BD5 var(--p),#8888884d var(--p))!important}
 .range input.pos{-webkit-appearance:none;appearance:none;height:14px;border-radius:7px;background:linear-gradient(90deg,#5B9BD5 calc(100% - var(--p)),#8888884d calc(100% - var(--p)))}.pos::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:22px;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}.pos::-moz-range-thumb{width:10px;height:22px;border:0;border-radius:5px;background:#fff;box-shadow:0 0 4px #0008}output{width:48px;text-align:right}

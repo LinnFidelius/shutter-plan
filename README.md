@@ -19,7 +19,7 @@ Home-Assistant-Integration mit Karte: Rollläden nach Sonne und Zeitfenster, Reg
 - Je Fenster morgens und abends: automatisch, zu einer frei wählbaren Uhrzeit, teilweise oder nur manuell
 - Fenstertypen (ein- und zweiflügelig, klein, Tür, Terrassentür), siehe `icons/`
 - Anwesenheitsregel getrennt für morgens und abends: alle weg, jemand weg, jemand da, alle da oder immer
-- Je Fenster Knöpfe und Slider, nach Stockwerken, 1 bis 6 je Zeile; bei 1 oder 2 je Zeile flache einzeilige Zeilen wie die Etagentasten, ab 3 Kacheln
+- Je Fenster Knöpfe und Slider, nach Stockwerken, 1 bis 8 je Zeile, auf breiten Karten (ab 480 px) wahlweise mit eigener Zahl; bei 1 oder 2 je Zeile flache einzeilige Zeilen wie die Etagentasten, ab 3 Kacheln; bei 7 oder 8 je Zeile am Handy nur mit Knöpfen (Slider im Popup)
 - Slider überall greifbar (senkrechte Slider: Griff kurz halten), Blase mit dem Prozentwert beim Schieben; Finger deutlich vom Slider wegziehen (quer oder weit über ein Ende hinaus) bricht ab
 - Etagenschalter in der Etage oder oben gesammelt (sichtbar bei offener, geschlossener Karte oder immer)
 - Wahlweise Klick auf die Kopfkachel oder auf Etagenzeilen klappt auf und zu (Etagen merkt sich jedes Gerät)
